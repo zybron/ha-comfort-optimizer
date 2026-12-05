@@ -10,7 +10,7 @@ INTEGRATION = ROOT / "custom_components/comfort_optimizer"
 def test_manifest_valid():
     m = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
     assert m["domain"] == "comfort_optimizer"
-    assert m["version"] == "0.1.0"
+    assert m["version"] == "0.1.1"
     assert m["config_flow"] is True
     assert m["requirements"] == []
 
