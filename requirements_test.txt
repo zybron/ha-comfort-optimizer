@@ -1,0 +1,8 @@
+# Test harness from Home Assistant core; this release bundles homeassistant==2026.11.3.
+# (pytest-homeassistant-custom-component stopped at HA 2026.10.4 and is deprecated
+# in favour of this package; do not install both.)
+pytest-homeassistant==2026.11.3
+# numpy version pinned by homeassistant 2026.11.3 package_constraints.txt.
+numpy==2.3.2
+# Windows has no system time zone database; zoneinfo needs the tzdata package there.
+tzdata; sys_platform == "win32"

@@ -1,0 +1,14 @@
+{
+  "domain": "comfort_optimizer",
+  "name": "Comfort Optimizer",
+  "after_dependencies": ["logbook", "recorder"],
+  "codeowners": ["@zybron"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/zybron/ha-comfort-optimizer",
+  "integration_type": "hub",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/zybron/ha-comfort-optimizer/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -1,0 +1,519 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home",
+        "description": "Set up the roles shared by the whole home. Add zones afterwards from the integration page.",
+        "data": {
+          "weather": "Weather",
+          "price_mode": "Price source",
+          "price_sensor": "Price sensor",
+          "default_price": "Default price",
+          "flat_price": "Flat price",
+          "outdoor_temp": "Outdoor temperature sensor",
+          "outdoor_humidity": "Outdoor humidity sensor",
+          "aqi_sensor": "Air quality sensor",
+          "people": "People to notify",
+          "notify_mode": "Notify method",
+          "notify_script": "Notify script",
+          "notify_services": "Notify services",
+          "hands_off": "Hands-off switches",
+          "home_window_sensors": "Home window and door sensors"
+        },
+        "data_description": {
+          "weather": "A weather entity with an hourly forecast.",
+          "price_mode": "Where electricity prices come from.",
+          "price_sensor": "A sensor whose state is the price now and whose attributes hold a price forecast, such as prices_today and prices_tomorrow, or raw_today and raw_tomorrow.",
+          "default_price": "The price per kWh outside every rate period.",
+          "flat_price": "The price per kWh at all times.",
+          "outdoor_temp": "Optional. Used for current conditions instead of the weather entity.",
+          "outdoor_humidity": "Optional. Used for current conditions instead of the weather entity.",
+          "aqi_sensor": "Optional. A numeric or text air quality sensor. Opening the windows is only suggested while the air is good.",
+          "people": "Optional. Window notices go to the people who are home.",
+          "notify_mode": "How to notify people. Needed only if people are set.",
+          "notify_script": "A script that takes the fields people, presence_filter, title, message and actions.",
+          "notify_services": "One or more notify services.",
+          "hands_off": "Optional. While any of these is on, nothing is written to any thermostat.",
+          "home_window_sensors": "Optional. If any is open, the whole home counts as open."
+        },
+        "sections": {
+          "comfort": {
+            "name": "Comfort settings",
+            "description": "Comfort rules for the whole home. Each zone can override any of them.",
+            "data": {
+              "max_temp": "Maximum temperature",
+              "min_temp_awake": "Minimum temperature, awake",
+              "min_temp_asleep": "Minimum temperature, asleep",
+              "sleep_start": "Sleep start",
+              "sleep_end": "Sleep end",
+              "humidity_goal": "Humidity goal",
+              "unocc_max_temp": "Maximum temperature, unoccupied",
+              "unocc_min_temp": "Minimum temperature, unoccupied",
+              "unocc_humidity_goal": "Humidity goal, unoccupied",
+              "precondition_limit": "Pre-conditioning limit",
+              "dehum_cool_floor": "Lowest temperature when cooling to dehumidify",
+              "dehum_max_overcool": "Most overcooling to dehumidify",
+              "quiet_start": "Quiet hours start",
+              "quiet_end": "Quiet hours end"
+            },
+            "data_description": {
+              "min_temp_asleep": "Applies from sleep start to sleep end.",
+              "humidity_goal": "Relative humidity, in percent, to stay at or below.",
+              "unocc_max_temp": "Used while the zone is unoccupied.",
+              "unocc_min_temp": "Used while the zone is unoccupied.",
+              "unocc_humidity_goal": "Used while the zone is unoccupied.",
+              "precondition_limit": "Pre-cooling never goes below this and pre-heating never above it, unless comfort requires it.",
+              "dehum_cool_floor": "Cooling to remove humidity never goes below this temperature.",
+              "dehum_max_overcool": "How far below the planned cooling setpoint cooling may go to remove humidity.",
+              "quiet_start": "No window notices are sent during quiet hours."
+            }
+          }
+        }
+      },
+      "add_rate_period": {
+        "title": "Add a rate period",
+        "description": "A price that applies on the chosen days from the start time to the end time. A period whose end is earlier than its start crosses midnight. The dates are optional: leave them blank for all year, or set a month and day for either end of the date range.",
+        "data": {
+          "name": "Name",
+          "price": "Price",
+          "weekdays": "Days",
+          "start": "Start time",
+          "end": "End time",
+          "from_month": "From month",
+          "from_day": "From day",
+          "to_month": "To month",
+          "to_day": "To day"
+        },
+        "data_description": {
+          "price": "The price per kWh during this period.",
+          "end": "The period ends just before this time."
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "This entity was not found. Check that it exists and is loaded.",
+      "entity_unavailable": "This entity is unavailable right now, so it cannot be checked. Try again once it is available.",
+      "price_sensor_required": "Choose a price sensor.",
+      "price_sensor_no_forecast": "This sensor has no usable price forecast: its attributes need at least 2 timed prices.",
+      "flat_price_required": "Enter the flat price.",
+      "default_price_required": "Enter the default price used outside the rate periods.",
+      "notify_script_required": "Choose a notify script, or remove the people to notify.",
+      "notify_services_required": "Choose at least one notify service, or remove the people to notify.",
+      "comfort_invalid": "The comfort settings do not fit together: each minimum must be at or below its maximum, and each humidity goal must be from 0 to 100.",
+      "weekdays_required": "Choose at least one day.",
+      "period_empty": "The start and end times are the same, so the period would never apply.",
+      "date_invalid": "Set both the month and the day of each date you use, and make it a real calendar date.",
+      "name_required": "Enter a name."
+    },
+    "abort": {
+      "already_configured": "Comfort Optimizer is already set up. It supports one home."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Home options",
+        "menu_options": {
+          "general": "Home settings",
+          "rate_periods": "Rate periods"
+        }
+      },
+      "general": {
+        "title": "Home settings",
+        "data": {
+          "weather": "Weather",
+          "price_mode": "Price source",
+          "price_sensor": "Price sensor",
+          "default_price": "Default price",
+          "flat_price": "Flat price",
+          "outdoor_temp": "Outdoor temperature sensor",
+          "outdoor_humidity": "Outdoor humidity sensor",
+          "aqi_sensor": "Air quality sensor",
+          "people": "People to notify",
+          "notify_mode": "Notify method",
+          "notify_script": "Notify script",
+          "notify_services": "Notify services",
+          "hands_off": "Hands-off switches",
+          "home_window_sensors": "Home window and door sensors"
+        },
+        "data_description": {
+          "weather": "A weather entity with an hourly forecast.",
+          "price_mode": "Where electricity prices come from.",
+          "price_sensor": "A sensor whose state is the price now and whose attributes hold a price forecast, such as prices_today and prices_tomorrow, or raw_today and raw_tomorrow.",
+          "default_price": "The price per kWh outside every rate period.",
+          "flat_price": "The price per kWh at all times.",
+          "outdoor_temp": "Optional. Used for current conditions instead of the weather entity.",
+          "outdoor_humidity": "Optional. Used for current conditions instead of the weather entity.",
+          "aqi_sensor": "Optional. A numeric or text air quality sensor. Opening the windows is only suggested while the air is good.",
+          "people": "Optional. Window notices go to the people who are home.",
+          "notify_mode": "How to notify people. Needed only if people are set.",
+          "notify_script": "A script that takes the fields people, presence_filter, title, message and actions.",
+          "notify_services": "One or more notify services.",
+          "hands_off": "Optional. While any of these is on, nothing is written to any thermostat.",
+          "home_window_sensors": "Optional. If any is open, the whole home counts as open."
+        },
+        "sections": {
+          "comfort": {
+            "name": "Comfort settings",
+            "description": "Comfort rules for the whole home. Each zone can override any of them.",
+            "data": {
+              "max_temp": "Maximum temperature",
+              "min_temp_awake": "Minimum temperature, awake",
+              "min_temp_asleep": "Minimum temperature, asleep",
+              "sleep_start": "Sleep start",
+              "sleep_end": "Sleep end",
+              "humidity_goal": "Humidity goal",
+              "unocc_max_temp": "Maximum temperature, unoccupied",
+              "unocc_min_temp": "Minimum temperature, unoccupied",
+              "unocc_humidity_goal": "Humidity goal, unoccupied",
+              "precondition_limit": "Pre-conditioning limit",
+              "dehum_cool_floor": "Lowest temperature when cooling to dehumidify",
+              "dehum_max_overcool": "Most overcooling to dehumidify",
+              "quiet_start": "Quiet hours start",
+              "quiet_end": "Quiet hours end"
+            },
+            "data_description": {
+              "min_temp_asleep": "Applies from sleep start to sleep end.",
+              "humidity_goal": "Relative humidity, in percent, to stay at or below.",
+              "unocc_max_temp": "Used while the zone is unoccupied.",
+              "unocc_min_temp": "Used while the zone is unoccupied.",
+              "unocc_humidity_goal": "Used while the zone is unoccupied.",
+              "precondition_limit": "Pre-cooling never goes below this and pre-heating never above it, unless comfort requires it.",
+              "dehum_cool_floor": "Cooling to remove humidity never goes below this temperature.",
+              "dehum_max_overcool": "How far below the planned cooling setpoint cooling may go to remove humidity.",
+              "quiet_start": "No window notices are sent during quiet hours."
+            }
+          }
+        }
+      },
+      "rate_periods": {
+        "title": "Rate periods",
+        "menu_options": {
+          "add_rate_period": "Add a rate period",
+          "remove_rate_period": "Remove a rate period"
+        }
+      },
+      "add_rate_period": {
+        "title": "Add a rate period",
+        "description": "A price that applies on the chosen days from the start time to the end time. A period whose end is earlier than its start crosses midnight. The dates are optional: leave them blank for all year, or set a month and day for either end of the date range.",
+        "data": {
+          "name": "Name",
+          "price": "Price",
+          "weekdays": "Days",
+          "start": "Start time",
+          "end": "End time",
+          "from_month": "From month",
+          "from_day": "From day",
+          "to_month": "To month",
+          "to_day": "To day"
+        },
+        "data_description": {
+          "price": "The price per kWh during this period.",
+          "end": "The period ends just before this time."
+        }
+      },
+      "remove_rate_period": {
+        "title": "Remove a rate period",
+        "data": {
+          "period": "Period"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "This entity was not found. Check that it exists and is loaded.",
+      "entity_unavailable": "This entity is unavailable right now, so it cannot be checked. Try again once it is available.",
+      "price_sensor_required": "Choose a price sensor.",
+      "price_sensor_no_forecast": "This sensor has no usable price forecast: its attributes need at least 2 timed prices.",
+      "flat_price_required": "Enter the flat price.",
+      "default_price_required": "Enter the default price used outside the rate periods.",
+      "notify_script_required": "Choose a notify script, or remove the people to notify.",
+      "notify_services_required": "Choose at least one notify service, or remove the people to notify.",
+      "comfort_invalid": "The comfort settings do not fit together: each minimum must be at or below its maximum, and each humidity goal must be from 0 to 100.",
+      "weekdays_required": "Choose at least one day.",
+      "period_empty": "The start and end times are the same, so the period would never apply.",
+      "date_invalid": "Set both the month and the day of each date you use, and make it a real calendar date.",
+      "name_required": "Enter a name.",
+      "rate_periods_required": "Schedule pricing needs at least one rate period. Add another period first, or change the price source.",
+      "zone_overrides_invalid": "These settings conflict with the comfort overrides of zone {zone}. Change them, or change that zone's overrides first."
+    }
+  },
+  "config_subentries": {
+    "zone": {
+      "entry_type": "Zone",
+      "initiate_flow": {
+        "user": "Add zone",
+        "reconfigure": "Change zone"
+      },
+      "step": {
+        "user": {
+          "title": "Add zone",
+          "description": "A zone is an area with its own climate equipment.",
+          "data": {
+            "name": "Name",
+            "climate": "Thermostat",
+            "temp_sensors": "Temperature sensors",
+            "temp_combine": "Combine temperatures by",
+            "humidity_sensors": "Humidity sensors",
+            "power_sensor": "HVAC power or energy sensor",
+            "rated_kw": "HVAC rated power",
+            "dehumidifier": "Dehumidifier",
+            "dehum_power_sensor": "Dehumidifier power or energy sensor",
+            "dehum_rated_w": "Dehumidifier rated power",
+            "fan_control": "Fan speed control",
+            "window_sensors": "Zone window and door sensors",
+            "occupancy_sensors": "Occupancy sensors",
+            "bedroom": "Bedroom",
+            "min_gap": "Minimum low-high gap"
+          },
+          "data_description": {
+            "climate": "A climate entity that can heat, cool, or both.",
+            "temp_sensors": "Optional. Without any, the thermostat's own reading is used. Unavailable sensors are skipped.",
+            "temp_combine": "How to combine several temperature sensors.",
+            "humidity_sensors": "Optional. Without any, the thermostat's humidity is used, if it has one.",
+            "power_sensor": "Optional. Without one, energy is estimated from run time and the rated power.",
+            "rated_kw": "Used to estimate energy when there is no power sensor.",
+            "dehumidifier": "Optional. A humidifier entity with the dehumidifier device class.",
+            "dehum_power_sensor": "Optional. Without one, energy is estimated from the rated power.",
+            "dehum_rated_w": "Used to estimate energy when the dehumidifier has no power sensor.",
+            "fan_control": "Optional. A select or fan entity, used only to run the fan low while cooling to dehumidify.",
+            "window_sensors": "Optional. If any is open, only this zone pauses.",
+            "occupancy_sensors": "Optional. The zone is occupied while any of them is on. Without any, the zone always counts as occupied.",
+            "bedroom": "Treat the zone as occupied through the sleep hours, whatever its sensors say.",
+            "min_gap": "The smallest gap the thermostat allows between its low and high setpoints. Must be less than {min_gap_max}."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced",
+              "data": {
+                "write_min_change": "Smallest setpoint change to write",
+                "write_min_interval_min": "Minutes between writes",
+                "manual_pause_h": "Hours to pause after a manual change",
+                "unocc_delay_min": "Minutes before a zone counts as unoccupied",
+                "recovery_min": "Recovery target in minutes",
+                "stale_min": "Minutes before a reading is stale"
+              },
+              "data_description": {
+                "write_min_change": "Smaller changes are not written to the thermostat, unless urgent.",
+                "write_min_interval_min": "The shortest time between writes to the thermostat, unless urgent.",
+                "manual_pause_h": "When someone changes the thermostat by hand, the zone pauses for this long.",
+                "unocc_delay_min": "How long the zone must be empty before the unoccupied limits apply.",
+                "recovery_min": "How long the zone has to get back within its limits when it becomes occupied.",
+                "stale_min": "Readings older than this count as missing."
+              }
+            }
+          }
+        },
+        "reconfigure": {
+          "title": "Change zone",
+          "description": "Swapping a device keeps the zone's entities and history.",
+          "data": {
+            "name": "Name",
+            "climate": "Thermostat",
+            "temp_sensors": "Temperature sensors",
+            "temp_combine": "Combine temperatures by",
+            "humidity_sensors": "Humidity sensors",
+            "power_sensor": "HVAC power or energy sensor",
+            "rated_kw": "HVAC rated power",
+            "dehumidifier": "Dehumidifier",
+            "dehum_power_sensor": "Dehumidifier power or energy sensor",
+            "dehum_rated_w": "Dehumidifier rated power",
+            "fan_control": "Fan speed control",
+            "window_sensors": "Zone window and door sensors",
+            "occupancy_sensors": "Occupancy sensors",
+            "bedroom": "Bedroom",
+            "min_gap": "Minimum low-high gap"
+          },
+          "data_description": {
+            "climate": "A climate entity that can heat, cool, or both.",
+            "temp_sensors": "Optional. Without any, the thermostat's own reading is used. Unavailable sensors are skipped.",
+            "temp_combine": "How to combine several temperature sensors.",
+            "humidity_sensors": "Optional. Without any, the thermostat's humidity is used, if it has one.",
+            "power_sensor": "Optional. Without one, energy is estimated from run time and the rated power.",
+            "rated_kw": "Used to estimate energy when there is no power sensor.",
+            "dehumidifier": "Optional. A humidifier entity with the dehumidifier device class.",
+            "dehum_power_sensor": "Optional. Without one, energy is estimated from the rated power.",
+            "dehum_rated_w": "Used to estimate energy when the dehumidifier has no power sensor.",
+            "fan_control": "Optional. A select or fan entity, used only to run the fan low while cooling to dehumidify.",
+            "window_sensors": "Optional. If any is open, only this zone pauses.",
+            "occupancy_sensors": "Optional. The zone is occupied while any of them is on. Without any, the zone always counts as occupied.",
+            "bedroom": "Treat the zone as occupied through the sleep hours, whatever its sensors say.",
+            "min_gap": "The smallest gap the thermostat allows between its low and high setpoints. Must be less than {min_gap_max}."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced",
+              "data": {
+                "write_min_change": "Smallest setpoint change to write",
+                "write_min_interval_min": "Minutes between writes",
+                "manual_pause_h": "Hours to pause after a manual change",
+                "unocc_delay_min": "Minutes before a zone counts as unoccupied",
+                "recovery_min": "Recovery target in minutes",
+                "stale_min": "Minutes before a reading is stale"
+              },
+              "data_description": {
+                "write_min_change": "Smaller changes are not written to the thermostat, unless urgent.",
+                "write_min_interval_min": "The shortest time between writes to the thermostat, unless urgent.",
+                "manual_pause_h": "When someone changes the thermostat by hand, the zone pauses for this long.",
+                "unocc_delay_min": "How long the zone must be empty before the unoccupied limits apply.",
+                "recovery_min": "How long the zone has to get back within its limits when it becomes occupied.",
+                "stale_min": "Readings older than this count as missing."
+              }
+            }
+          }
+        },
+        "overrides": {
+          "title": "Comfort overrides",
+          "description": "Leave a field blank to use the home's value.",
+          "data": {
+            "max_temp": "Maximum temperature",
+            "min_temp_awake": "Minimum temperature, awake",
+            "min_temp_asleep": "Minimum temperature, asleep",
+            "sleep_start": "Sleep start",
+            "sleep_end": "Sleep end",
+            "humidity_goal": "Humidity goal",
+            "unocc_max_temp": "Maximum temperature, unoccupied",
+            "unocc_min_temp": "Minimum temperature, unoccupied",
+            "unocc_humidity_goal": "Humidity goal, unoccupied",
+            "precondition_limit": "Pre-conditioning limit",
+            "dehum_cool_floor": "Lowest temperature when cooling to dehumidify",
+            "dehum_max_overcool": "Most overcooling to dehumidify",
+            "quiet_start": "Quiet hours start",
+            "quiet_end": "Quiet hours end"
+          },
+          "data_description": {
+            "min_temp_asleep": "Applies from sleep start to sleep end.",
+            "humidity_goal": "Relative humidity, in percent, to stay at or below.",
+            "unocc_max_temp": "Used while the zone is unoccupied.",
+            "unocc_min_temp": "Used while the zone is unoccupied.",
+            "unocc_humidity_goal": "Used while the zone is unoccupied.",
+            "precondition_limit": "Pre-cooling never goes below this and pre-heating never above it, unless comfort requires it.",
+            "dehum_cool_floor": "Cooling to remove humidity never goes below this temperature.",
+            "dehum_max_overcool": "How far below the planned cooling setpoint cooling may go to remove humidity.",
+            "quiet_start": "No window notices are sent during quiet hours."
+          }
+        }
+      },
+      "error": {
+        "entity_not_found": "This entity was not found. Check that it exists and is loaded.",
+        "entity_unavailable": "This entity is unavailable right now, so it cannot be checked. Try again once it is available.",
+        "climate_no_heat_cool": "This climate entity can neither heat nor cool: its HVAC modes include none of heat, cool or heat_cool.",
+        "rated_kw_required": "Enter the rated power, or choose a power sensor.",
+        "dehum_rated_w_required": "Enter the dehumidifier rated power, or choose its power sensor.",
+        "min_gap_invalid": "Must be 0 or more and less than {min_gap_max}.",
+        "name_required": "Enter a name.",
+        "name_taken": "Another zone already has this name.",
+        "comfort_invalid": "With these overrides the zone's comfort settings do not fit together: each minimum must be at or below its maximum, and each humidity goal must be from 0 to 100."
+      }
+    }
+  },
+  "selector": {
+    "price_mode": {
+      "options": {
+        "sensor": "Price sensor with a forecast",
+        "schedule": "Rate schedule",
+        "flat": "Flat price"
+      }
+    },
+    "notify_mode": {
+      "options": {
+        "script": "Script",
+        "services": "Notify services"
+      }
+    },
+    "temp_combine": {
+      "options": {
+        "mean": "Average",
+        "min": "Lowest",
+        "max": "Highest"
+      }
+    },
+    "weekday": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
+    }
+  },
+  "issues": {
+    "price_source_unavailable": {
+      "title": "Electricity prices unavailable",
+      "description": "Comfort Optimizer could not read any electricity price from the configured price source, so it is planning for comfort only, as if every hour cost the same. Check that the price sensor is available and has a numeric state or price forecast. This issue is removed once prices can be read again."
+    },
+    "write_not_applied": {
+      "title": "Thermostat settings not applied in zone {zone}",
+      "description": "Comfort Optimizer sent new settings to the thermostat of zone {zone}, but they were not applied: the service call failed twice, or the thermostat still showed different settings after a retry. Check that the thermostat is online and accepts changes from Home Assistant. This issue is removed once a later write is confirmed."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "windows_favorable": {
+        "name": "Windows favorable"
+      }
+    },
+    "button": {
+      "resume": {
+        "name": "Resume"
+      },
+      "reset_learning": {
+        "name": "Reset learning"
+      }
+    },
+    "sensor": {
+      "cost_today": {
+        "name": "Cost today"
+      },
+      "minutes_outside_today": {
+        "name": "Minutes outside today"
+      },
+      "minutes_outside_month": {
+        "name": "Minutes outside month"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "active": "Active",
+          "shadow": "Shadow",
+          "learning": "Learning",
+          "paused_manual": "Paused (manual change)",
+          "hands_off": "Hands-off",
+          "windows_open": "Windows open",
+          "stale_data": "Stale data",
+          "error": "Error"
+        }
+      },
+      "target_low": {
+        "name": "Target low"
+      },
+      "target_high": {
+        "name": "Target high"
+      },
+      "reason": {
+        "name": "Reason"
+      },
+      "model_error": {
+        "name": "Model error"
+      }
+    },
+    "switch": {
+      "enabled": {
+        "name": "Enabled"
+      },
+      "windows_open": {
+        "name": "Windows open"
+      },
+      "shadow_mode": {
+        "name": "Shadow mode"
+      }
+    }
+  },
+  "exceptions": {
+    "windows_from_sensors": {
+      "message": "The window state comes from the window sensors in this home"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+"""The Comfort Optimizer integration."""
+
+from __future__ import annotations
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+
+from .coordinator import HomeCoordinator
+from .entity import async_register_home_device
+from .notices import EVENT_NOTIFICATION_ACTION, HomeNotifier, action_listener
+from .store import async_remove_home_stores
+
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
+
+type ComfortConfigEntry = ConfigEntry[HomeCoordinator]
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> bool:
+    """Set up the home from its config entry.
+
+    The stores are loaded here; the first cycle, and seeding zones with under
+    2 days of samples, wait until Home Assistant has started.
+    """
+    coordinator = HomeCoordinator(hass, entry)
+    coordinator.notifier = HomeNotifier(hass, entry, coordinator)
+    await coordinator.async_setup()
+    entry.runtime_data = coordinator
+    coordinator.home_device_id = async_register_home_device(hass, entry)
+    entry.async_on_unload(
+        hass.bus.async_listen(
+            EVENT_NOTIFICATION_ACTION, action_listener(hass, entry, coordinator)
+        )
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Options changes and zone (subentry) additions, edits and removals all
+    # fire the update listeners; reload so they take effect.
+    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> bool:
+    """Unload the home, leaving every zone it controls on its safe band."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_unload()
+    return unloaded
+
+
+async def _async_reload_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> None:
+    """Reload the home after its config changed."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> None:
+    """Delete the stored data of the home and all its zones."""
+    await async_remove_home_stores(hass, entry.entry_id, list(entry.subentries))
