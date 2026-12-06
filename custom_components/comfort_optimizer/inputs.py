@@ -433,7 +433,13 @@ def _sensor_points(
 def step_prices(
     points: Sequence[PricePoint], start: datetime, steps: int
 ) -> tuple[list[float], bool]:
-    """(price per step, used_fallback); flat 0.0 (fallback) without points."""
+    """(price per step, used_fallback); flat 0.0 (fallback) without points.
+
+    Only a gap before the end of tomorrow (local) is reported: sources
+    publish today and tomorrow at most, and the horizon passes tomorrow's end
+    every afternoon. Steps after it are still estimated, just not flagged.
+    """
     if not points:
         return [0.0] * steps, True
-    return price_series(points, start, steps)
+    end_of_tomorrow = dt_util.start_of_local_day(start.date() + timedelta(days=2))
+    return price_series(points, start, steps, flag_before=end_of_tomorrow)

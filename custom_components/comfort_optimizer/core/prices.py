@@ -212,6 +212,8 @@ def price_series(
     start: datetime,
     steps: int,
     step: timedelta = DEFAULT_STEP,
+    *,
+    flag_before: datetime | None = None,
 ) -> tuple[list[float], bool]:
     """Return the price at each of `steps` steps from `start`, and `used_fallback`.
 
@@ -236,12 +238,20 @@ def price_series(
     is read with the pre-transition offset, and an ambiguous one (fall-back)
     as its first occurrence.
 
-    Raises ValueError for an empty `points`, a naive `start`, a non-positive
-    `steps` or `step`, or a point with a naive start or a non-finite price.
+    With `flag_before`, only fallback steps before that instant set
+    `used_fallback`; later ones are still estimated the same way. This is for
+    a horizon that runs past the last day a source ever publishes.
+
+    Raises ValueError for an empty `points`, a naive `start` or `flag_before`,
+    a non-positive `steps` or `step`, or a point with a naive start or a
+    non-finite price.
     """
     zone = check_aware(start, "start")
     steps = check_positive_int(steps, "steps")
     check_positive_timedelta(step, "step")
+    if flag_before is not None:
+        check_aware(flag_before, "flag_before")
+        flag_before = flag_before.astimezone(UTC)
     if not points:
         raise ValueError("There are no price points to build a price series from")
 
@@ -268,7 +278,8 @@ def price_series(
         if covered(instant):
             series.append(lookup(instant))
             continue
-        used_fallback = True
+        if flag_before is None or instant < flag_before:
+            used_fallback = True
         other_day = _same_wall_time_other_day(instant, zone, covered)
         series.append(lookup(other_day) if other_day is not None else nearest(instant))
     return series, used_fallback

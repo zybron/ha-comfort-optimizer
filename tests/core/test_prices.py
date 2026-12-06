@@ -486,6 +486,37 @@ def test_missing_tomorrow_repeats_today_and_flags_fallback():
     assert price_series(points, start, 16 * 4 + 1)[1] is True
 
 
+def test_steps_from_flag_before_on_fall_back_without_flagging():
+    today, tomorrow = local(2026, 12, 2), local(2026, 12, 3)
+    points = points_for_day(today) + points_for_day(tomorrow)
+    start = local(2026, 12, 2, 18)
+    series, used_fallback = price_series(points, start, 36 * 4, flag_before=local(2026, 12, 4))
+    assert used_fallback is False
+    # The tail past tomorrow is still estimated from the last known day.
+    assert series == [hourly_rate((18 + i // 4) % 24) for i in range(144)]
+    # Without the cut-off the same tail is flagged.
+    assert price_series(points, start, 36 * 4)[1] is True
+
+
+def test_flag_before_still_flags_steps_before_it():
+    points = points_for_day(local(2026, 12, 2))  # tomorrow is missing
+    start = local(2026, 12, 2, 18)
+    assert price_series(points, start, 36 * 4, flag_before=local(2026, 12, 4))[1] is True
+    # A fallback step at the cut-off is not flagged; one before it is.
+    late = local(2026, 12, 2, 23, 45)
+    assert price_series(points, late, 2, flag_before=local(2026, 12, 3))[1] is False
+    assert price_series(points, late, 2, flag_before=local(2026, 12, 3, 0, 15))[1] is True
+    # Steps before the first point are flagged too.
+    before = local(2026, 12, 1, 23)
+    assert price_series(points, before, 4, flag_before=local(2026, 12, 4))[1] is True
+
+
+def test_naive_flag_before_raises():
+    points = [PricePoint(local(2026, 12, 2), 0.1)]
+    with pytest.raises(ValueError, match="time zone"):
+        price_series(points, local(2026, 12, 2), 4, flag_before=datetime(2026, 12, 4))
+
+
 def test_fallback_looks_back_more_than_one_day():
     day = local(2026, 12, 2)
     series, used_fallback = price_series(points_for_day(day), day, 72 * 4)

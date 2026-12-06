@@ -997,6 +997,47 @@ async def test_price_fallback_is_shown_on_the_sensors_and_in_diagnostics(
     assert diag["price_fallback"] is False
 
 
+def day_prices(days_ahead: int) -> list[dict[str, Any]]:
+    """Hourly {time, price} items for one local day, `days_ahead` from today."""
+    midnight = dt_util.start_of_local_day() + timedelta(days=days_ahead)
+    return [
+        {"time": (midnight + timedelta(hours=h)).isoformat(), "price": 0.2} for h in range(24)
+    ]
+
+
+async def test_steps_past_published_tomorrow_are_not_flagged(
+    hass: HomeAssistant,
+    hass_storage: dict,
+    freezer: FrozenDateTimeFactory,
+    world: World,
+) -> None:
+    # At 16:00 the 36 h plan runs to 04:00 the day after tomorrow: past what a
+    # today-and-tomorrow source ever publishes. That tail is estimated, but
+    # nothing is missing, so it is not reported.
+    hass.states.async_set(
+        PRICE, "0.2", {"prices_today": day_prices(0), "prices_tomorrow": day_prices(1)}
+    )
+    _entry, coordinator = await setup_home(
+        hass,
+        hass_storage,
+        stored={"params": PARAMS, "model_climate": CLIMATE},
+        price_mode="sensor",
+        price_sensor=PRICE,
+    )
+    zone = zone_named(coordinator, ZONE)
+    assert zone.plan is not None
+    horizon_end = dt_util.now() + HORIZON_STEPS * timedelta(minutes=15)
+    assert horizon_end > dt_util.start_of_local_day() + timedelta(days=2)
+    assert coordinator.price_fallback is False
+    assert state_of(hass, REASON).state == zone.plan.reason
+
+    # Tomorrow's prices go missing: reported.
+    hass.states.async_set(PRICE, "0.2", {"prices_today": day_prices(0)})
+    await run_cycle(hass, freezer, coordinator)
+    assert coordinator.price_fallback is True
+    assert state_of(hass, REASON).state == f"{zone.plan.reason} (prices estimated)"
+
+
 async def test_reason_cut_keeps_the_prices_estimated_note(
     hass: HomeAssistant, world: World, hass_storage: dict
 ) -> None:

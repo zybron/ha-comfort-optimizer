@@ -107,9 +107,11 @@ All examples in this README use invented entity ids.
   form checks that the sensor has at least 2 timed prices. When tomorrow's
   prices are missing, each uncovered step takes the price at the same
   wall-clock time on the nearest day that has one (up to 7 days back, then
-  forward). While any step of the plan borrows a price this way, the
-  `price_fallback` attribute of the cost and status sensors is true and the
-  zone's reason ends in " (prices estimated)".
+  forward). Steps after the end of tomorrow borrow prices the same way
+  every afternoon, since sources publish two days at most; that is expected
+  and not reported. While a step before the end of tomorrow borrows a
+  price, the `price_fallback` attribute of the cost and status sensors is
+  true and the zone's reason ends in " (prices estimated)".
 - **Rate schedule.** Named rate periods, each with a price, the days it
   applies, a start and an end time, and optional month/day dates for a
   seasonal tariff. A period whose end is earlier than its start crosses
@@ -437,7 +439,7 @@ below assume a zone named "Living room".
 | `sensor.living_room_status` | The zone status (below). |
 | `sensor.living_room_target_low` | The low end of the band applied now (unknown without a plan). |
 | `sensor.living_room_target_high` | The high end, including any humidity adjustment. |
-| `sensor.living_room_reason` | The plan's reason in plain text, for example "holding comfort range". Ends in " (prices estimated)" while the plan borrows prices. |
+| `sensor.living_room_reason` | The plan's reason in plain text, for example "holding comfort range". Ends in " (prices estimated)" while the plan borrows prices (see Price sources). |
 | `sensor.living_room_model_error` | The thermal model's 4-hour-ahead prediction error (a temperature difference). Diagnostic. |
 | `sensor.living_room_minutes_outside_today` | Minutes outside the zone's limits today. |
 | `sensor.living_room_minutes_outside_month` | The same for this month. |
@@ -468,7 +470,7 @@ The status sensor's attributes:
 - `comfort_at_risk`: true when the plan cannot keep the zone in its limits,
   or the last write was not applied.
 - `last_error`: the last error, or null.
-- `price_fallback`: true while the plan borrows prices from another day.
+- `price_fallback`: true while the plan borrows prices for a step before the end of tomorrow.
 
 **Minutes outside comfort** count time with the temperature outside the
 limits, or humidity more than 5 points above the goal. They don't count while
