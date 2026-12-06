@@ -373,9 +373,23 @@ class ClimateActuator:
         """Urgently write `planner.safe_band` for `limits`. True if a call was made."""
         if self._locked or (state := _known_state(self._hass, self._entity_id)) is None:
             return False
+        if self._left_off_by_someone(state):
+            return False
         caps = self._caps(state)
         mode, low, high = safe_band(limits, caps.supports_range, t_in, caps.min_gap, self._unit)
         return await self.apply(mode, low, high, urgent=True)
+
+    def _left_off_by_someone(self, state: State) -> bool:
+        """True if the device reads off and the "off" is not ours.
+
+        The planner never writes "off"; the windows pause does, and it is
+        recorded as the last write. A write still pending may not show yet.
+        A device someone turned off stays off: the safe band is a comfort
+        fallback, not a reason to start the HVAC.
+        """
+        if state.state != MODE_OFF or self._pending:
+            return False
+        return self._last is None or self._last.record.mode != MODE_OFF
 
     async def verify(self) -> bool:
         """Check the last write against the state (call it on the next cycle).

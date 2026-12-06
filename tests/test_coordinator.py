@@ -709,6 +709,102 @@ async def test_resume_button_resumes_early(
     assert world.climate_calls()[-1][1]["target_temp_high"] != 72
 
 
+async def test_thermostat_turned_off_by_hand_stays_off_until_turned_on_by_hand(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    store_zone(hass_storage, entry, "Main", shadow=False)
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    await run_cycle(hass, freezer, coordinator)  # verifies the first write
+
+    world.climate(state="off")  # by hand
+    await hass.async_block_till_done()
+    assert zone.status is ZoneStatus.PAUSED_MANUAL
+    assert zone.held_off is True
+    world.calls.clear()
+
+    for _ in range(24):  # 6 h, well past the 3 h pause
+        await run_cycle(hass, freezer, coordinator)
+        assert zone.status is ZoneStatus.PAUSED_MANUAL
+    assert world.calls == []
+
+    world.climate(state="heat_cool", target_temp_low=70, target_temp_high=75)  # on by hand
+    await hass.async_block_till_done()
+    assert zone.held_off is False
+    assert zone.pause_until == dt_util.utcnow() + timedelta(hours=3)
+    assert zone.status is ZoneStatus.PAUSED_MANUAL
+    assert world.calls == []
+
+    for _ in range(12):  # the usual 3 h pause, then it plans again
+        await run_cycle(hass, freezer, coordinator)
+    assert zone.pause_until is None
+    assert zone.status is not ZoneStatus.PAUSED_MANUAL
+    assert world.climate_calls()
+
+
+async def test_resume_button_ends_a_hand_set_off_and_turns_the_hvac_on(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    store_zone(hass_storage, entry, "Main", shadow=False)
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    await run_cycle(hass, freezer, coordinator)
+    world.climate(state="off")
+    await hass.async_block_till_done()
+    assert zone.held_off is True
+    await run_cycle(hass, freezer, coordinator)
+    world.calls.clear()
+
+    await settle_debouncer(hass)
+    await zone.async_resume()
+    await hass.async_block_till_done()
+
+    assert zone.held_off is False
+    assert zone.status is not ZoneStatus.PAUSED_MANUAL
+    assert world.climate_calls()[-1][1]["hvac_mode"] != "off"
+
+
+async def test_hand_set_off_survives_a_restart(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    store_zone(hass_storage, entry, "Main", shadow=False)
+    coordinator = await setup(hass, entry)
+    await run_cycle(hass, freezer, coordinator)
+    world.climate(state="off")
+    await hass.async_block_till_done()
+    world.calls.clear()
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    restored = zone_named(entry.runtime_data)
+    assert restored.held_off is True
+    assert restored.status is ZoneStatus.PAUSED_MANUAL
+    assert world.calls == []  # the unload wrote no safe band over the "off"
+
+
+async def test_disabling_does_not_turn_on_a_thermostat_that_was_turned_off(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    # Manual detection off (0 hours): the "off" is not held, but disabling
+    # still must not start the HVAC.
+    entry = make_entry(hass, [zone_data(**{CONF_MANUAL_PAUSE_H: 0})])
+    store_zone(hass_storage, entry, "Main", shadow=False)
+    coordinator = await setup(hass, entry)
+    await run_cycle(hass, freezer, coordinator)
+    world.climate(state="off")
+    await hass.async_block_till_done()
+    world.calls.clear()
+
+    await coordinator.async_set_enabled(False)
+    await hass.async_block_till_done()
+
+    assert world.climate_calls() == []
+
+
 async def test_restart_restores_pause_shadow_and_counters(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
 ) -> None:

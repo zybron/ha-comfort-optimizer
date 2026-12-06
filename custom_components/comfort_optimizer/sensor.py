@@ -145,6 +145,8 @@ class StatusSensor(ComfortEntity, SensorEntity):
             # The unit of the plan's temperatures (plain ASCII).
             "unit": "C" if zone.unit == UNIT_C else "F",
             "pause_until": None if pause is None else dt_util.as_local(pause).isoformat(),
+            # True while the thermostat is held off by hand (no end time).
+            "held_off": zone.held_off,
             "occupied": zone.occupied,
             "comfort_at_risk": zone.comfort_at_risk,
             "last_error": zone.last_error,

@@ -34,7 +34,9 @@ Status: v0.1.0. Requires Home Assistant 2026.11.0 or newer.
 - **Occupancy (optional).** A zone with occupancy sensors is set back while
   nobody is there, but only as far as it can recover within 20 minutes.
 - **Stays out of the way.** Hands-off switches stop all writes. A change made
-  at the thermostat by hand pauses that zone for 3 hours. Writes are limited
+  at the thermostat by hand pauses that zone for 3 hours, and a thermostat
+  turned off by hand stays out of it until you turn it on again (or press
+  Resume). Writes are limited
   to one per 30 minutes per thermostat, so cloud thermostat APIs are not
   hammered; a change that protects comfort is not held back by that limit.
 - **Fails safe.** On stale data, an error, disabling or unloading, a zone gets
@@ -176,7 +178,7 @@ The collapsed **Advanced** section:
 |---|---|---|
 | Smallest setpoint change to write | 1.0 F | Smaller changes are not written, unless urgent. |
 | Minutes between writes | 30 | The shortest time between writes to the thermostat, unless urgent or comfort-protecting. |
-| Hours to pause after a manual change | 3 | A change made by hand pauses the zone this long (0 turns it off). |
+| Hours to pause after a manual change | 3 | A change made by hand pauses the zone this long (0 turns it off, and with it the hold on a thermostat turned off by hand). |
 | Minutes before a zone counts as unoccupied | 30 | How long every occupancy sensor must be off. |
 | Recovery target in minutes | 20 | How far an unoccupied zone may drift: no further than it can get back from in this time. |
 | Minutes before a reading is stale | 60 | Readings older than this count as missing. |
@@ -443,7 +445,7 @@ below assume a zone named "Living room".
 | `sensor.living_room_model_error` | The thermal model's 4-hour-ahead prediction error (a temperature difference). Diagnostic. |
 | `sensor.living_room_minutes_outside_today` | Minutes outside the zone's limits today. |
 | `sensor.living_room_minutes_outside_month` | The same for this month. |
-| `button.living_room_resume` | Ends a manual-change pause now. |
+| `button.living_room_resume` | Ends a manual-change pause now, or a hold on a thermostat turned off by hand (the plan is written at once, which turns it on). |
 | `button.living_room_reset_learning` | Forgets the zone's samples and learned models. |
 | `switch.living_room_shadow_mode` | Plan and log without writing. On for a new zone. Turning it on writes the zone's safe band once (not while the windows are open, the zone is paused for a manual change, or the home is disabled or hands-off), so no pre-cool or coast setting is left behind. |
 
@@ -455,7 +457,7 @@ below assume a zone named "Living room".
 | `error` | The cycle failed for this zone. The safe band is written, unless the windows are open or the zone is paused for a manual change. See the `last_error` attribute. |
 | `stale_data` | No indoor temperature or thermostat update for the stale time, or no outdoor temperature at all. The safe band is written once (not while the windows are open). |
 | `windows_open` | The home or this zone's windows are open. |
-| `paused_manual` | Paused after a change made by hand, until `pause_until`. |
+| `paused_manual` | Paused after a change made by hand, until `pause_until`. A thermostat turned off by hand holds the zone here with no end time (`held_off`), until it is turned on by hand (the usual pause then starts) or Resume is pressed. |
 | `learning` | No model yet, a low-confidence model, seeding from the recorder, or no indoor reading yet. The planner keeps the full margin. |
 | `shadow` | Shadow mode is on. |
 | `active` | Planning and writing normally. |
@@ -466,6 +468,7 @@ The status sensor's attributes:
   price}`. Not recorded in the database.
 - `unit`: `F` or `C`, the unit of the plan's temperatures.
 - `pause_until`: when a manual-change pause ends, or null.
+- `held_off`: true while the thermostat is held off by hand (no end time).
 - `occupied`: whether the zone counts as occupied.
 - `comfort_at_risk`: true when the plan cannot keep the zone in its limits,
   or the last write was not applied.

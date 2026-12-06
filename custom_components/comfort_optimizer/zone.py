@@ -12,6 +12,8 @@ home-level inputs (`HomeInputs`). The cycle, in order:
    first reading: status learning, no writes. These holds still verify the
    last write (step 6).
 5. A manual change pauses the zone until pause_until (status paused_manual).
+   A thermostat turned off by hand holds the zone until someone turns it on
+   by hand or presses Resume (`held_off`), with no time limit.
 6. Verify the last write once it is 5 minutes old (False: comfort at risk;
    not in shadow or while paused).
 7. The per-step limits (set back while unoccupied), the plan (always applied when there is one;
@@ -46,7 +48,7 @@ from homeassistant.components.logbook import async_log_entry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.util import dt as dt_util
 
-from .actuator import ClimateActuator, ClimateCaps, DehumidifierActuator, FanActuator
+from .actuator import MODE_OFF, ClimateActuator, ClimateCaps, DehumidifierActuator, FanActuator
 from .const import (
     CONF_BEDROOM,
     CONF_CLIMATE,
@@ -108,6 +110,9 @@ if TYPE_CHECKING:
     from .monitor import ComfortMonitor
 
 _LOGGER = logging.getLogger(__name__)
+
+# Climate states that say nothing about the mode.
+_NO_MODE_STATES = ("unavailable", "unknown")
 
 # Seed from the recorder while a zone has less than 2 days of samples.
 SEED_BELOW = int(timedelta(days=2) / STEP)
@@ -272,6 +277,9 @@ class ZoneRuntime:
         self.samples: list[Sample] = []
         self.occupied = True
         self.pause_until: datetime | None = None
+        # The thermostat was turned off by hand: the zone stays out of it
+        # (status paused_manual) until it is turned on by hand or Resume.
+        self.held_off = False
         self.shadow = True
         self.t_in: float | None = None
         self.rh_in: float | None = None
@@ -337,6 +345,8 @@ class ZoneRuntime:
         if self.samples:
             self._sampled_until = self.samples[-1].t + STEP
         self.pause_until = parse_utc(state.get("pause_until"))
+        held_off = state.get("held_off")
+        self.held_off = held_off if isinstance(held_off, bool) else False
         shadow = state.get("shadow")
         self.shadow = shadow if isinstance(shadow, bool) else True
         self._occupancy = self._new_tracker(state.get("occupancy"))
@@ -401,6 +411,7 @@ class ZoneRuntime:
         """The runtime state that survives a restart (JSON-safe)."""
         return {
             "pause_until": None if self.pause_until is None else self.pause_until.isoformat(),
+            "held_off": self.held_off,
             "shadow": self.shadow,
             "occupancy": self._occupancy.to_dict(),
             "model_low_conf_reason": self.model_low_conf_reason,
@@ -480,10 +491,11 @@ class ZoneRuntime:
     # --- commands (buttons and switches) ---
 
     async def async_resume(self) -> None:
-        """End a manual-change pause now."""
-        if self.pause_until is not None:
+        """End a manual-change pause, or a hand-set off, now."""
+        if self.pause_until is not None or self.held_off:
             self._pause_ended = True
         self.pause_until = None
+        self.held_off = False
         self._urgent = True
         await self.async_save_state()
         await self._request_refresh()
@@ -542,13 +554,28 @@ class ZoneRuntime:
         `manual_allowed`, which is also False until a cycle after a control
         loss), or while a regain of control is being consumed.
         """
+        if self.held_off:
+            self._check_held_off_ended(state)
+            return
         if self.shadow or self.pause_until is not None or self._regain:
             return
         if not self._manual_allowed():
             return
-        hours = self.cfg.get(CONF_MANUAL_PAUSE_H)
-        pause = timedelta(hours=DEFAULT_MANUAL_PAUSE_H if hours is None else hours)
+        pause = self._manual_pause()
         if pause <= timedelta(0) or not self.climate.is_manual_change(state):
+            return
+        if state.state == MODE_OFF:
+            self.held_off = True
+            self.status = pick_status({self.status, ZoneStatus.PAUSED_MANUAL})
+            _LOGGER.info(
+                "Zone %s: %s was turned off by hand; staying out of it until it is "
+                "turned on by hand or Resume is pressed",
+                self.name,
+                self.climate_id,
+            )
+            self._create_task(
+                self.async_save_state(), f"comfort_optimizer save {self.zone_id}"
+            )
             return
         self.pause_until = dt_util.utcnow() + pause
         self.status = pick_status({self.status, ZoneStatus.PAUSED_MANUAL})
@@ -558,6 +585,32 @@ class ZoneRuntime:
             self.climate_id,
             dt_util.as_local(self.pause_until).strftime("%H:%M"),
         )
+        self._create_task(self.async_save_state(), f"comfort_optimizer save {self.zone_id}")
+
+    def _manual_pause(self) -> timedelta:
+        hours = self.cfg.get(CONF_MANUAL_PAUSE_H)
+        return timedelta(hours=DEFAULT_MANUAL_PAUSE_H if hours is None else hours)
+
+    def _check_held_off_ended(self, state: State) -> None:
+        """The thermostat turned on again by hand: the usual manual pause starts.
+
+        Anything but a reading of "off" counts, except an unavailable or
+        unknown state, which says nothing about the mode. Our own writes are
+        not judged here: none are made while held (Resume clears the hold
+        first).
+        """
+        if state.state == MODE_OFF or state.state in _NO_MODE_STATES:
+            return
+        self.held_off = False
+        pause = self._manual_pause()
+        if self._manual_allowed() and pause > timedelta(0):
+            self.pause_until = dt_util.utcnow() + pause
+        _LOGGER.info(
+            "Zone %s: %s was turned on by hand; the manual pause starts",
+            self.name,
+            self.climate_id,
+        )
+        self.status = pick_status({self.status, ZoneStatus.PAUSED_MANUAL})
         self._create_task(self.async_save_state(), f"comfort_optimizer save {self.zone_id}")
 
     # --- the cycle ---
@@ -634,8 +687,8 @@ class ZoneRuntime:
         return ended
 
     def is_paused(self, now: datetime) -> bool:
-        """True while a manual-change pause runs."""
-        return self.pause_until is not None and now < self.pause_until
+        """True while a manual-change pause runs, or the thermostat is held off by hand."""
+        return self.held_off or (self.pause_until is not None and now < self.pause_until)
 
     def note_home_windows(self, home_open: bool, now: datetime) -> None:
         """Show a window button's effect on the status now; the next cycle confirms it.
@@ -852,6 +905,8 @@ class ZoneRuntime:
 
     def _check_pause(self, now: datetime) -> bool:
         """True while paused; an ended pause is cleared and the next write is urgent."""
+        if self.held_off:
+            return True
         if self.pause_until is None:
             return False
         if now < self.pause_until:

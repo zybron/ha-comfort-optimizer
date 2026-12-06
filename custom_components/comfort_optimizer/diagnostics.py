@@ -56,6 +56,7 @@ def _zone(zone: ZoneRuntime) -> dict[str, Any]:
         "last_error": zone.last_error,
         "shadow": zone.shadow,
         "pause_until": None if zone.pause_until is None else zone.pause_until.isoformat(),
+        "held_off": zone.held_off,
         "climate_swapped_at": (
             None if zone.climate_swapped_at is None else zone.climate_swapped_at.isoformat()
         ),

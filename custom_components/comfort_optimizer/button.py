@@ -1,4 +1,4 @@
-"""Buttons of each zone: resume (end a manual-change pause) and reset learning."""
+"""Buttons of each zone: resume (end a manual-change pause or a hand-set off) and reset learning."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ async def async_setup_entry(
 
 
 class ResumeButton(ComfortControl, ButtonEntity):
-    """Ends a manual-change pause now."""
+    """Ends a manual-change pause, or a hand-set off, now."""
 
     def __init__(self, coordinator: HomeCoordinator, zone_id: str) -> None:
         super().__init__(coordinator, "resume", zone_id)

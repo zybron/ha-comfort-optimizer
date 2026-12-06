@@ -589,6 +589,47 @@ async def test_apply_safe_is_an_urgent_safe_band(
     )
 
 
+async def test_apply_safe_does_not_turn_on_a_device_someone_turned_off(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    fake = FakeClimate(hass, target_temp_step=0.5)
+    act = actuator(hass)
+    await act.apply("heat_cool", 70, 75)
+    fake.set(target_temp_low=70)
+    assert await act.verify() is True
+    fake.set("off")  # by hand: our last write was not "off"
+    freezer.tick(timedelta(minutes=1))
+    calls = len(fake.calls)
+
+    assert await act.apply_safe(ComfortLimits(68, 78, 50), 75) is False
+
+    assert len(fake.calls) == calls
+
+
+async def test_apply_safe_does_not_turn_on_a_device_that_was_never_written(
+    hass: HomeAssistant,
+) -> None:
+    fake = FakeClimate(hass, "off")
+    act = actuator(hass)
+
+    assert await act.apply_safe(ComfortLimits(68, 78, 50), 75) is False
+
+    assert fake.calls == []
+
+
+async def test_apply_safe_still_writes_after_our_own_off(hass: HomeAssistant) -> None:
+    """The windows pause turns the HVAC off itself: the safe band may bring it back."""
+    fake = FakeClimate(hass, target_temp_step=0.5)
+    act = actuator(hass)
+    await act.apply("heat_cool", 70, 75)
+    assert await act.pause_for_windows() == "heat_cool"
+    assert fake.state.state == "off"
+
+    assert await act.apply_safe(ComfortLimits(68, 78, 50), 75) is True
+
+    assert fake.calls[-1][1]["hvac_mode"] == "heat_cool"
+
+
 # --- failures, verify and the repair issue ---
 
 

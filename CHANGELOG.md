@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-05
+
+### Changed
+
+- A thermostat turned off by hand now stays off. Before, the zone paused for
+  the manual-change time (3 hours by default) and then turned the HVAC back on.
+  Now the zone stays paused (`paused_manual`, attribute `held_off`) until the
+  thermostat is turned on by hand, when the usual pause starts, or **Resume**
+  is pressed. A "Hours to pause after a manual change" of 0 still turns manual
+  detection off.
+
+### Fixed
+
+- The safe band (disabling the integration, stale data, an error, shadow mode
+  turned on) no longer turns on a thermostat that reads off. It only did so
+  for an "off" that someone else set; the "off" for open windows is still ours
+  and still comes back.
+
 ## [0.1.3] - 2026-12-05
 
 ### Fixed
@@ -106,6 +124,7 @@ First release. Requires Home Assistant 2026.11.0 or newer.
 - **Replay tool** (`tools/replay.py`): replays recorded history through the
   core planner and compares the simulated cost with the actual one.
 
+[0.1.4]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.4
 [0.1.3]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.3
 [0.1.2]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.1
