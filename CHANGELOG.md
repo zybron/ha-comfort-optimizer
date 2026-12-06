@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-05
+
+### Fixed
+
+- A window notification button ("I opened them" / "I closed them") now shows
+  on the windows-open switch and the zone status at once. Before, both waited
+  for the next 15-minute cycle, so the switch looked like the tap had failed.
+
 ## [0.1.2] - 2026-12-05
 
 ### Fixed
@@ -98,6 +106,7 @@ First release. Requires Home Assistant 2026.11.0 or newer.
 - **Replay tool** (`tools/replay.py`): replays recorded history through the
   core planner and compares the simulated cost with the actual one.
 
+[0.1.3]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.3
 [0.1.2]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zybron/ha-comfort-optimizer/releases/tag/v0.1.0

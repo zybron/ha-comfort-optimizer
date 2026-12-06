@@ -245,6 +245,69 @@ async def test_opened_button_pauses_and_records_the_mode(
     assert coordinator.windows.prev_modes == {zone.zone_id: "heat_cool"}
 
 
+async def test_buttons_update_the_switch_and_status_at_once(
+    hass: HomeAssistant, world: World, inbox: Inbox, advice: Advice, hass_storage: dict
+) -> None:
+    # A button press changes the window state outside the cycle: the entities
+    # must show it now, not at the next 15-minute refresh.
+    entry = script_entry(hass, hass_storage)
+    await setup(hass, entry)
+    switch = "switch.comfort_optimizer_windows_open"
+    status = "sensor.main_status"
+    assert hass.states.get(switch).state == "off"
+    before = hass.states.get(status).state
+    assert before != "windows_open"
+
+    await tap(hass, f"COMFORT_OPT_OPENED_{entry.entry_id}")
+    assert hass.states.get(switch).state == "on"
+    assert hass.states.get(status).state == "windows_open"
+
+    await tap(hass, f"COMFORT_OPT_CLOSED_{entry.entry_id}")
+    assert hass.states.get(switch).state == "off"
+    assert hass.states.get(status).state == before
+
+
+async def test_button_status_follows_the_cycle_priority(
+    hass: HomeAssistant, world: World, inbox: Inbox, advice: Advice, hass_storage: dict
+) -> None:
+    hass.states.async_set(WINDOW, "off")
+    entry = script_entry(hass, hass_storage, zone={"window_sensors": [WINDOW]})
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    opened, closed = f"COMFORT_OPT_OPENED_{entry.entry_id}", f"COMFORT_OPT_CLOSED_{entry.entry_id}"
+
+    # Hands-off outranks open windows.
+    await settle_debouncer(hass)
+    hass.states.async_set(HANDS_OFF, "on")
+    await hass.async_block_till_done()
+    assert zone.status is ZoneStatus.HANDS_OFF
+    await tap(hass, opened)
+    assert zone.status is ZoneStatus.HANDS_OFF
+    await tap(hass, closed)
+    await settle_debouncer(hass)
+    hass.states.async_set(HANDS_OFF, "off")
+    await hass.async_block_till_done()
+    assert zone.status is not ZoneStatus.WINDOWS_OPEN
+
+    # The zone's own window keeps it open after the house closes.
+    await settle_debouncer(hass)
+    hass.states.async_set(WINDOW, "on")
+    await hass.async_block_till_done()
+    assert zone.status is ZoneStatus.WINDOWS_OPEN
+    await tap(hass, opened)
+    await tap(hass, closed)
+    assert zone.status is ZoneStatus.WINDOWS_OPEN
+    await settle_debouncer(hass)
+    hass.states.async_set(WINDOW, "off")
+    await hass.async_block_till_done()
+
+    # A running manual pause shows again once the house closes.
+    await tap(hass, opened)
+    zone.pause_until = dt_util.utcnow() + timedelta(hours=1)
+    await tap(hass, closed)
+    assert zone.status is ZoneStatus.PAUSED_MANUAL
+
+
 async def test_close_notice_then_two_reminders_30_minutes_apart(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

@@ -564,17 +564,25 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
         """A window notification button (OPENED, CLOSED or NOT_NOW).
 
         Ignored while unloading: the safe band has been (or is being) left,
-        and nothing would resume a pause made now.
+        and nothing would resume a pause made now. The windows switch and the
+        zone statuses show the change at once; the window state changed
+        outside the cycle, so they would otherwise wait for the next refresh.
+        No cycle is requested: one could hold back, through the refresh
+        cooldown, the cycle a window sensor or a regain asks for.
         """
         if self._unloading:
             _LOGGER.debug("Ignoring the window action %s while unloading", action)
             return
         async with self._lock:
-            actions = self.windows.on_user(
-                action, dt_util.now(), sensors_mode=self.sensors_mode
-            )
+            now = dt_util.now()
+            actions = self.windows.on_user(action, now, sensors_mode=self.sensors_mode)
             await self._async_dispatch(actions)
             await self._async_save()
+            if actions:
+                home_open = self.windows.state == STATE_OPEN
+                for zone in self.zones.values():
+                    zone.note_home_windows(home_open, now)
+        self.async_update_listeners()
 
     async def async_set_windows_open(self, on: bool) -> None:
         """The windows-open switch: the same as the OPENED / CLOSED buttons.

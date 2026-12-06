@@ -637,6 +637,25 @@ class ZoneRuntime:
         """True while a manual-change pause runs."""
         return self.pause_until is not None and now < self.pause_until
 
+    def note_home_windows(self, home_open: bool, now: datetime) -> None:
+        """Show a window button's effect on the status now; the next cycle confirms it.
+
+        Mirrors the cycle: open windows rank below hands-off, an error and
+        stale data, and a zone with no reading yet stays as it is. Closing
+        drops the flag unless the zone's own windows are open, and shows a
+        running manual pause again.
+        """
+        if home_open:
+            if self.t_in is not None and self._caps is not None:
+                self.status = pick_status({self.status, ZoneStatus.WINDOWS_OPEN})
+            return
+        if self.status is not ZoneStatus.WINDOWS_OPEN or self.own_windows_open():
+            return
+        flags = self._base_flags()
+        if self.is_paused(now):
+            flags.add(ZoneStatus.PAUSED_MANUAL)
+        self.status = pick_status(flags)
+
     @property
     def minutes_outside_today(self) -> int:
         """Minutes outside the comfort limits today (from the home's monitor)."""
