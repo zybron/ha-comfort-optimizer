@@ -531,6 +531,12 @@
       },
       "shadow_mode": {
         "name": "Shadow mode"
+      },
+      "window_suggestions": {
+        "name": "Window suggestions"
+      },
+      "comfort_alerts": {
+        "name": "Comfort alerts"
       }
     },
     "time": {

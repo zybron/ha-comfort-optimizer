@@ -230,6 +230,14 @@ window notices are sent; the window state still follows the buttons and
 sensors. Hands-off still sends them: it only keeps the integration off the
 thermostats.
 
+Two switches turn notices off without touching control. The home's "Window
+suggestions" switch (on by default) stops all three window notices (open,
+close with its reminders, and forgotten); the window state and the AC pause
+keep working. Each zone's "Comfort alerts" switch (on by default) stops that
+zone's comfort alert only. Both apply at once, without a reload. Quiet hours
+affect only the "open the windows" notice: the comfort alert is urgent, so it
+is sent during quiet hours too.
+
 Each notice goes to the notify script, or to each notify service, once. The
 notify method is required only when **People to notify** is set; with no
 script or services set, notices are only logged.

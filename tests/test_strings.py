@@ -131,6 +131,8 @@ def test_entity_names() -> None:
         "switch": {
             "enabled": "Enabled",
             "windows_open": "Windows open",
+            "window_suggestions": "Window suggestions",
+            "comfort_alerts": "Comfort alerts",
             "shadow_mode": "Shadow mode",
         },
         "time": {

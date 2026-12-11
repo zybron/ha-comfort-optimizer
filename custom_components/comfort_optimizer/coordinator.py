@@ -47,6 +47,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_AQI_SENSOR,
+    CONF_COMFORT_ALERTS,
     CONF_HANDS_OFF,
     CONF_HOME_WINDOW_SENSORS,
     CONF_PEOPLE,
@@ -404,7 +405,8 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
                 await self._async_alert(zone)
 
     async def _async_alert(self, zone: ZoneRuntime) -> None:
-        if zone.t_in is not None:
+        # The zone's Comfort alerts switch; quiet hours do not apply (urgent).
+        if zone.t_in is not None and zone.cfg.get(CONF_COMFORT_ALERTS, True):
             await async_send_alert(self.hass, self.home_cfg, zone.name, zone.t_in, self.unit)
 
     async def _async_started(self, _hass: HomeAssistant) -> None:

@@ -68,6 +68,7 @@ HOME_ENTITIES = {
     # entity id: translation key (also the unique id suffix)
     "switch.comfort_optimizer_enabled": "enabled",
     "switch.comfort_optimizer_windows_open": "windows_open",
+    "switch.comfort_optimizer_window_suggestions": "window_suggestions",
     "binary_sensor.comfort_optimizer_windows_favorable": "windows_favorable",
     "sensor.comfort_optimizer_cost_today": "cost_today",
     "sensor.comfort_optimizer_minutes_outside_today": "minutes_outside_today",
@@ -94,6 +95,7 @@ ZONE_ENTITIES = {
     "button.whole_house_resume": "resume",
     "button.whole_house_reset_learning": "reset_learning",
     "switch.whole_house_shadow_mode": "shadow_mode",
+    "switch.whole_house_comfort_alerts": "comfort_alerts",
     "number.whole_house_max_temperature": "max_temp",
     "number.whole_house_min_temperature_awake": "min_temp_awake",
     "number.whole_house_min_temperature_asleep": "min_temp_asleep",

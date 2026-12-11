@@ -17,10 +17,21 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSu
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from .const import COMFORT_FIELDS, CONF_OVERRIDES, DOMAIN, SUBENTRY_ZONE
+from .const import (
+    COMFORT_FIELDS,
+    CONF_COMFORT_ALERTS,
+    CONF_OVERRIDES,
+    CONF_WINDOW_SUGGESTIONS,
+    DOMAIN,
+    SUBENTRY_ZONE,
+)
 from .coordinator import HomeCoordinator
 from .settings import home_settings, zone_settings
 from .validation import comfort_from_input, zone_with_invalid_overrides
+
+
+HOME_FLAGS = (CONF_WINDOW_SUGGESTIONS,)
+ZONE_FLAGS = (CONF_COMFORT_ALERTS,)
 
 
 def _error(key: str, **placeholders: str) -> ServiceValidationError:
@@ -108,6 +119,42 @@ async def async_reset_zone(hass: HomeAssistant, entry: ConfigEntry, zone_id: str
     """Clear all of a zone's comfort overrides."""
     coordinator = _coordinator(entry)
     await _async_write_overrides(hass, entry, coordinator, _zone(entry, zone_id), {})
+
+
+async def async_set_home_flags(
+    hass: HomeAssistant, entry: ConfigEntry, flags: Mapping[str, bool]
+) -> None:
+    """Set the home's notification switches (Window suggestions), applied at once.
+
+    A name that is not a home flag is ignored (and never stored).
+    """
+    coordinator = _coordinator(entry)
+    options = {
+        **entry.options,
+        **{name: bool(value) for name, value in flags.items() if name in HOME_FLAGS},
+    }
+    _write(coordinator, lambda: hass.config_entries.async_update_entry(entry, options=options))
+    await coordinator.async_apply_settings()
+
+
+async def async_set_zone_flags(
+    hass: HomeAssistant, entry: ConfigEntry, zone_id: str, flags: Mapping[str, bool]
+) -> None:
+    """Set a zone's notification switches (Comfort alerts), applied at once.
+
+    A name that is not a zone flag is ignored (and never stored).
+    """
+    coordinator = _coordinator(entry)
+    subentry = _zone(entry, zone_id)
+    data = {
+        **subentry.data,
+        **{name: bool(value) for name, value in flags.items() if name in ZONE_FLAGS},
+    }
+    _write(
+        coordinator,
+        lambda: hass.config_entries.async_update_subentry(entry, subentry, data=data),
+    )
+    await coordinator.async_apply_settings()
 
 
 async def _async_write_overrides(

@@ -98,6 +98,9 @@ CONF_UNOCC_DELAY_MIN: Final = "unocc_delay_min"
 CONF_RECOVERY_MIN: Final = "recovery_min"
 CONF_STALE_MIN: Final = "stale_min"
 CONF_OVERRIDES: Final = "overrides"
+# Notification switches. A missing key means on (True).
+CONF_WINDOW_SUGGESTIONS: Final = "window_suggestions"
+CONF_COMFORT_ALERTS: Final = "comfort_alerts"
 
 TEMP_COMBINE_MEAN: Final = "mean"
 TEMP_COMBINE_MIN: Final = "min"

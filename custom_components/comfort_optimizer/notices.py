@@ -23,6 +23,7 @@ from .const import (
     CONF_NOTIFY_SCRIPT,
     CONF_NOTIFY_SERVICES,
     CONF_PEOPLE,
+    CONF_WINDOW_SUGGESTIONS,
     NOTIFY_MODE_SERVICES,
 )
 from .core.windows import (
@@ -182,7 +183,13 @@ class HomeNotifier:
         self._coordinator = coordinator
 
     async def async_window_action(self, action: Action, reason: str | None) -> None:
-        """Send the notice for `action`; buttons only without window sensors."""
+        """Send the notice for `action`; buttons only without window sensors.
+
+        None at all while Window suggestions is off; the window machine and
+        the HVAC pause are not affected by it.
+        """
+        if not self._coordinator.home_cfg.get(CONF_WINDOW_SUGGESTIONS, True):
+            return
         sensors_mode = self._coordinator.sensors_mode
         text = notice_text(action, reason, sensors_mode=sensors_mode)
         if text is None:
