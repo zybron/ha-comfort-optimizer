@@ -53,20 +53,17 @@ def reload_mock(hass: HomeAssistant):
         yield mock
 
 
-def entity_id(hass: HomeAssistant, entry, platform: str, key: str, zone_id=None) -> str:
-    scope = "home" if zone_id is None else zone_id
-    found = er.async_get(hass).async_get_entity_id(
-        platform, "comfort_optimizer", f"{entry.entry_id}_{scope}_{key}"
-    )
-    assert found is not None, (platform, key, zone_id)
-    return found
-
-
 def lookup(hass: HomeAssistant, entry, platform: str, key: str, zone_id=None) -> str | None:
     scope = "home" if zone_id is None else zone_id
     return er.async_get(hass).async_get_entity_id(
         platform, "comfort_optimizer", f"{entry.entry_id}_{scope}_{key}"
     )
+
+
+def entity_id(hass: HomeAssistant, entry, platform: str, key: str, zone_id=None) -> str:
+    found = lookup(hass, entry, platform, key, zone_id)
+    assert found is not None, (platform, key, zone_id)
+    return found
 
 
 async def test_home_number_sets_value(
@@ -242,3 +239,55 @@ async def test_number_limits_follow_unit(
                 expected = temp_limits
                 assert attrs["unit_of_measurement"] == unit
             assert (attrs["min"], attrs["max"], attrs["step"]) == expected, key
+
+
+async def test_home_change_reaches_a_following_zone_at_once(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock
+) -> None:
+    """No refresh wait: a non-overridden zone entity follows in the same call."""
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    zone_id = next(iter(entry.subentries))
+    zone_eid = entity_id(hass, entry, "number", "max_temp", zone_id)
+    zone_sleep = entity_id(hass, entry, "time", "sleep_start", zone_id)
+    assert float(hass.states.get(zone_eid).state) == 78
+
+    # No block_till_done and no clock advance between the write and the reads.
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id(hass, entry, "number", "max_temp"), "value": 81},
+        blocking=True,
+    )
+    assert float(hass.states.get(zone_eid).state) == 81
+    await hass.services.async_call(
+        "time",
+        "set_value",
+        {"entity_id": entity_id(hass, entry, "time", "sleep_start"), "time": "23:00:00"},
+        blocking=True,
+    )
+    assert hass.states.get(zone_sleep).state == "23:00:00"
+
+
+async def test_home_unit_differs_from_system_unit(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock
+) -> None:
+    """HA must not convert: shown unit and limits stay the home's, no float noise."""
+    hass.config.units = METRIC_SYSTEM
+    entry = make_entry(hass, [zone_data()])
+    assert entry.data[CONF_UNIT] == UNIT_F
+    await setup(hass, entry)
+    eid = entity_id(hass, entry, "number", "max_temp")
+
+    state = hass.states.get(eid)
+    assert state.attributes["unit_of_measurement"] == UNIT_F
+    assert (state.attributes["min"], state.attributes["max"]) == (40.0, 95.0)
+    assert state.attributes["step"] == 0.5
+    assert float(state.state) == 78
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": eid, "value": 79.3}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert entry.options["max_temp"] == 79.3
+    assert float(hass.states.get(eid).state) == 79.3

@@ -219,6 +219,8 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
         for zone_id, zone in self.zones.items():
             if (subentry := entry.subentries.get(zone_id)) is not None:
                 zone.apply_settings(self.settings, subentry.data)
+        # Every entity shows the new values now, not after the refresh below.
+        self.async_update_listeners()
         await self.async_request_refresh()
 
     # --- setup and teardown ---

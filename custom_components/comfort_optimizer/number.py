@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ComfortConfigEntry
 from .const import CONF_OVERRIDES
+from .core.types import ComfortSettings
 from .coordinator import HomeCoordinator
 from .entity import ComfortControl
 from .live import async_set_home_values, async_set_zone_values
@@ -80,17 +81,24 @@ class ComfortNumber(ComfortControl, NumberEntity):
         else:
             low, high, step = TEMP_LIMITS[coordinator.ha_unit]
             self._attr_native_unit_of_measurement = coordinator.ha_unit
-            self._attr_device_class = NumberDeviceClass.TEMPERATURE
+            # No temperature device class: HA would convert to the system unit,
+            # changing the limits and adding float noise to written values.
         self._attr_native_min_value = low
         self._attr_native_max_value = high
         self._attr_native_step = step
 
     @property
     def native_value(self) -> float | None:
+        settings = self._settings
+        return None if settings is None else getattr(settings, self._key)
+
+    @property
+    def _settings(self) -> ComfortSettings | None:
+        """The settings this entity shows: the home's, or the zone's effective ones."""
         if self._zone_id is None:
-            return getattr(self.coordinator.settings, self._key)
+            return self.coordinator.settings
         zone = self.zone
-        return None if zone is None else getattr(zone.settings, self._key)
+        return None if zone is None else zone.settings
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -102,6 +110,8 @@ class ComfortNumber(ComfortControl, NumberEntity):
         return {"overridden": self._key in (zone.cfg.get(CONF_OVERRIDES) or {})}
 
     async def async_set_native_value(self, value: float) -> None:
+        # Two decimals: no float noise from the entity's number handling.
+        value = round(float(value), 2)
         entry = self.coordinator.config_entry
         if self._zone_id is None:
             await async_set_home_values(self.hass, entry, {self._key: value})
