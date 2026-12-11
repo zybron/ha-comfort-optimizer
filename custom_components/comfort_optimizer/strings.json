@@ -514,6 +514,15 @@
   "exceptions": {
     "windows_from_sensors": {
       "message": "The window state comes from the window sensors in this home"
+    },
+    "comfort_invalid": {
+      "message": "The comfort settings do not fit together: each minimum must be at or below its maximum, and each humidity goal must be from 0 to 100."
+    },
+    "zone_overrides_invalid": {
+      "message": "With this change the comfort settings of the zone {zone} no longer fit together. Change or clear its overrides first."
+    },
+    "zone_not_found": {
+      "message": "This zone was not found."
     }
   }
 }

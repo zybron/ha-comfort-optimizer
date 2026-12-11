@@ -148,6 +148,9 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
         self.unit = core_unit(self.ha_unit)
         self.settings = home_settings(self.home_cfg, self.unit)
         self.zones: dict[str, ZoneRuntime] = {}
+        # Update events of in-place comfort writes (live.py) not yet seen by
+        # the entry's update listener, which skips the reload for each.
+        self.skip_reload = 0
         self.windows = WindowMachine()
         self.enabled = True
         self.monitor = ComfortMonitor()
@@ -202,6 +205,21 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
     def control(self) -> bool:
         """True unless the home is disabled or a hands-off entity is on."""
         return self.enabled and not any_on(self.hass, self.home_cfg.get(CONF_HANDS_OFF) or [])
+
+    async def async_apply_settings(self) -> None:
+        """Apply changed comfort values, home and zone, without a reload.
+
+        Reads them from the config entry (already written) and refreshes.
+        """
+        entry = self.config_entry
+        # In place: the zones share this dict.
+        self.home_cfg.clear()
+        self.home_cfg.update({**entry.options, **entry.data})
+        self.settings = home_settings(self.home_cfg, self.unit)
+        for zone_id, zone in self.zones.items():
+            if (subentry := entry.subentries.get(zone_id)) is not None:
+                zone.apply_settings(self.settings, subentry.data)
+        await self.async_request_refresh()
 
     # --- setup and teardown ---
 

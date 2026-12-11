@@ -53,7 +53,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> 
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> None:
-    """Reload the home after its config changed."""
+    """Reload the home after its config changed.
+
+    The one change event of each in-place comfort write (see live.py) is
+    skipped: that write is applied without a reload.
+    """
+    coordinator = entry.runtime_data
+    if coordinator.skip_reload > 0:
+        coordinator.skip_reload -= 1
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

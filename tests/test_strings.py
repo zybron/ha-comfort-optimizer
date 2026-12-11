@@ -127,11 +127,18 @@ def test_entity_names() -> None:
 
 
 def test_exceptions_have_strings() -> None:
-    assert load()["exceptions"] == {
-        "windows_from_sensors": {
-            "message": "The window state comes from the window sensors in this home"
-        }
+    exceptions = load()["exceptions"]
+    assert set(exceptions) == {
+        "windows_from_sensors",
+        "comfort_invalid",
+        "zone_overrides_invalid",
+        "zone_not_found",
     }
+    assert "{zone}" in exceptions["zone_overrides_invalid"]["message"]
+    assert (
+        exceptions["windows_from_sensors"]["message"]
+        == "The window state comes from the window sensors in this home"
+    )
 
 
 def test_issues_have_strings() -> None:

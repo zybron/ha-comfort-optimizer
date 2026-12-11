@@ -328,6 +328,12 @@ class ZoneRuntime:
 
     # --- setup and persistence ---
 
+    def apply_settings(self, home: ComfortSettings, cfg: Mapping[str, Any]) -> None:
+        """Take new comfort settings (the home's, and this zone's overrides in `cfg`)."""
+        self.cfg = cfg
+        self.settings = zone_settings(home, cfg.get(CONF_OVERRIDES) or {})
+        self.limits_now = limits_at(self.settings, dt_util.now())
+
     def _new_tracker(self, data: Any) -> OccupancyTracker:
         minutes = self.cfg.get(CONF_UNOCC_DELAY_MIN)
         delay = timedelta(minutes=DEFAULT_UNOCC_DELAY_MIN if minutes is None else minutes)
