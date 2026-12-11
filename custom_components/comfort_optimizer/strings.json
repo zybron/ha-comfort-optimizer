@@ -461,6 +461,29 @@
       },
       "reset_learning": {
         "name": "Reset learning"
+      },
+      "reset_overrides": {
+        "name": "Reset to home values"
+      }
+    },
+    "number": {
+      "max_temp": {
+        "name": "Max temperature"
+      },
+      "min_temp_awake": {
+        "name": "Min temperature awake"
+      },
+      "min_temp_asleep": {
+        "name": "Min temperature asleep"
+      },
+      "humidity_goal": {
+        "name": "Humidity goal"
+      },
+      "unocc_max_temp": {
+        "name": "Away max temperature"
+      },
+      "unocc_min_temp": {
+        "name": "Away min temperature"
       }
     },
     "sensor": {
@@ -508,6 +531,20 @@
       },
       "shadow_mode": {
         "name": "Shadow mode"
+      }
+    },
+    "time": {
+      "sleep_start": {
+        "name": "Sleep start"
+      },
+      "sleep_end": {
+        "name": "Sleep end"
+      },
+      "quiet_start": {
+        "name": "Quiet start"
+      },
+      "quiet_end": {
+        "name": "Quiet end"
       }
     }
   },

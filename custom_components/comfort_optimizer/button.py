@@ -1,4 +1,4 @@
-"""Buttons of each zone: resume (end a manual-change pause or a hand-set off) and reset learning."""
+"""Buttons of each zone: resume (end a manual-change pause or a hand-set off), reset learning and reset to home values."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import ComfortConfigEntry
 from .coordinator import HomeCoordinator
 from .entity import ComfortControl
+from .live import async_reset_zone
 
 PARALLEL_UPDATES = 1
 
@@ -22,7 +23,11 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     for zone_id in coordinator.zones:
         async_add_entities(
-            [ResumeButton(coordinator, zone_id), ResetLearningButton(coordinator, zone_id)],
+            [
+                ResumeButton(coordinator, zone_id),
+                ResetLearningButton(coordinator, zone_id),
+                ResetOverridesButton(coordinator, zone_id),
+            ],
             config_subentry_id=zone_id,
         )
 
@@ -47,3 +52,14 @@ class ResetLearningButton(ComfortControl, ButtonEntity):
     async def async_press(self) -> None:
         if (zone := self.zone) is not None:
             await zone.async_reset_learning()
+
+
+class ResetOverridesButton(ComfortControl, ButtonEntity):
+    """Clears all of the zone's comfort overrides, so it follows the home's values."""
+
+    def __init__(self, coordinator: HomeCoordinator, zone_id: str) -> None:
+        super().__init__(coordinator, "reset_overrides", zone_id)
+
+    async def async_press(self) -> None:
+        if self.zone is not None:
+            await async_reset_zone(self.hass, self.coordinator.config_entry, self._zone_id)

@@ -105,7 +105,19 @@ def test_entity_names() -> None:
     }
     assert names == {
         "binary_sensor": {"windows_favorable": "Windows favorable"},
-        "button": {"resume": "Resume", "reset_learning": "Reset learning"},
+        "button": {
+            "resume": "Resume",
+            "reset_learning": "Reset learning",
+            "reset_overrides": "Reset to home values",
+        },
+        "number": {
+            "max_temp": "Max temperature",
+            "min_temp_awake": "Min temperature awake",
+            "min_temp_asleep": "Min temperature asleep",
+            "humidity_goal": "Humidity goal",
+            "unocc_max_temp": "Away max temperature",
+            "unocc_min_temp": "Away min temperature",
+        },
         "sensor": {
             "cost_today": "Cost today",
             "minutes_outside_today": "Minutes outside today",
@@ -120,6 +132,12 @@ def test_entity_names() -> None:
             "enabled": "Enabled",
             "windows_open": "Windows open",
             "shadow_mode": "Shadow mode",
+        },
+        "time": {
+            "sleep_start": "Sleep start",
+            "sleep_end": "Sleep end",
+            "quiet_start": "Quiet start",
+            "quiet_end": "Quiet end",
         },
     }
     # Every zone status has a state string.

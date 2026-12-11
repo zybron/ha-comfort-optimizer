@@ -14,8 +14,10 @@ from .store import async_remove_home_stores
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.NUMBER,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TIME,
 ]
 
 type ComfortConfigEntry = ConfigEntry[HomeCoordinator]

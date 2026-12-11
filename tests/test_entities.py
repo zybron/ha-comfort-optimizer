@@ -72,6 +72,16 @@ HOME_ENTITIES = {
     "sensor.comfort_optimizer_cost_today": "cost_today",
     "sensor.comfort_optimizer_minutes_outside_today": "minutes_outside_today",
     "sensor.comfort_optimizer_minutes_outside_month": "minutes_outside_month",
+    "number.comfort_optimizer_max_temperature": "max_temp",
+    "number.comfort_optimizer_min_temperature_awake": "min_temp_awake",
+    "number.comfort_optimizer_min_temperature_asleep": "min_temp_asleep",
+    "number.comfort_optimizer_humidity_goal": "humidity_goal",
+    "number.comfort_optimizer_away_max_temperature": "unocc_max_temp",
+    "number.comfort_optimizer_away_min_temperature": "unocc_min_temp",
+    "time.comfort_optimizer_sleep_start": "sleep_start",
+    "time.comfort_optimizer_sleep_end": "sleep_end",
+    "time.comfort_optimizer_quiet_start": "quiet_start",
+    "time.comfort_optimizer_quiet_end": "quiet_end",
 }
 ZONE_ENTITIES = {
     "sensor.whole_house_status": "status",
@@ -84,6 +94,15 @@ ZONE_ENTITIES = {
     "button.whole_house_resume": "resume",
     "button.whole_house_reset_learning": "reset_learning",
     "switch.whole_house_shadow_mode": "shadow_mode",
+    "number.whole_house_max_temperature": "max_temp",
+    "number.whole_house_min_temperature_awake": "min_temp_awake",
+    "number.whole_house_min_temperature_asleep": "min_temp_asleep",
+    "number.whole_house_humidity_goal": "humidity_goal",
+    "number.whole_house_away_max_temperature": "unocc_max_temp",
+    "number.whole_house_away_min_temperature": "unocc_min_temp",
+    "time.whole_house_sleep_start": "sleep_start",
+    "time.whole_house_sleep_end": "sleep_end",
+    "button.whole_house_reset_to_home_values": "reset_overrides",
 }
 STATUS = "sensor.whole_house_status"
 SHADOW = "switch.whole_house_shadow_mode"
