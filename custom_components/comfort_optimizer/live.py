@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -29,6 +29,14 @@ def _error(key: str, **placeholders: str) -> ServiceValidationError:
         translation_key=key,
         translation_placeholders=placeholders or None,
     )
+
+
+def _coordinator(entry: ConfigEntry) -> HomeCoordinator:
+    """The running coordinator of `entry`; refuses an unloaded or reloading home."""
+    coordinator = getattr(entry, "runtime_data", None)
+    if entry.state is not ConfigEntryState.LOADED or coordinator is None:
+        raise _error("not_loaded")
+    return coordinator
 
 
 def _zone(entry: ConfigEntry, zone_id: str) -> ConfigSubentry:
@@ -62,7 +70,7 @@ async def async_set_home_values(
     hass: HomeAssistant, entry: ConfigEntry, values: Mapping[str, Any]
 ) -> None:
     """Set home comfort values (a time as datetime.time), applying them at once."""
-    coordinator: HomeCoordinator = entry.runtime_data
+    coordinator = _coordinator(entry)
     options = {**entry.options, **comfort_from_input(values)}
     home = {**options, **entry.data}
     try:
@@ -82,11 +90,13 @@ async def async_set_zone_values(
     values: Mapping[str, Any | None],
 ) -> None:
     """Set a zone's comfort overrides; a value of None clears that override."""
-    coordinator: HomeCoordinator = entry.runtime_data
+    coordinator = _coordinator(entry)
     subentry = _zone(entry, zone_id)
     overrides = dict(subentry.data.get(CONF_OVERRIDES) or {})
     for name, value in values.items():
         if value is None:
+            # None clears an override; a name that is not a comfort field has
+            # none to clear (and is never stored), so it is ignored.
             if name in COMFORT_FIELDS:
                 overrides.pop(name, None)
         else:
@@ -96,7 +106,7 @@ async def async_set_zone_values(
 
 async def async_reset_zone(hass: HomeAssistant, entry: ConfigEntry, zone_id: str) -> None:
     """Clear all of a zone's comfort overrides."""
-    coordinator: HomeCoordinator = entry.runtime_data
+    coordinator = _coordinator(entry)
     await _async_write_overrides(hass, entry, coordinator, _zone(entry, zone_id), {})
 
 

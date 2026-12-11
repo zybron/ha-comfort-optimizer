@@ -58,8 +58,8 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ComfortConfigEntry) ->
     The one change event of each in-place comfort write (see live.py) is
     skipped: that write is applied without a reload.
     """
-    coordinator = entry.runtime_data
-    if coordinator.skip_reload > 0:
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is not None and coordinator.skip_reload > 0:
         coordinator.skip_reload -= 1
         return
     await hass.config_entries.async_reload(entry.entry_id)

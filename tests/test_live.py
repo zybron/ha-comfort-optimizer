@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
+from custom_components.comfort_optimizer import _async_reload_entry
 from custom_components.comfort_optimizer.const import CONF_CLIMATE, CONF_OVERRIDES
 from custom_components.comfort_optimizer.live import (
     async_reset_zone,
@@ -213,3 +214,44 @@ async def test_write_without_change_does_not_swallow_a_later_reload(
     )
     await hass.async_block_till_done()
     reload_mock.assert_awaited_once_with(entry.entry_id)
+
+
+async def test_unloaded_entry_is_refused(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    sub = next(iter(entry.subentries.values()))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    for call in (
+        async_set_home_values(hass, entry, {"max_temp": 79}),
+        async_set_zone_values(hass, entry, sub.subentry_id, {"max_temp": 79}),
+        async_reset_zone(hass, entry, sub.subentry_id),
+    ):
+        with pytest.raises(ServiceValidationError) as err:
+            await call
+        assert err.value.translation_key == "not_loaded"
+    assert entry.options["max_temp"] is None
+
+
+async def test_listener_without_coordinator_reloads(
+    hass: HomeAssistant, reload_mock: AsyncMock
+) -> None:
+    entry = make_entry(hass, [zone_data()])  # never set up: no runtime_data
+    await _async_reload_entry(hass, entry)
+    reload_mock.assert_awaited_once_with(entry.entry_id)
+
+
+async def test_failed_write_takes_the_mark_back(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    with patch.object(
+        hass.config_entries, "async_update_entry", side_effect=RuntimeError("boom")
+    ):
+        with pytest.raises(RuntimeError, match="boom"):
+            await async_set_home_values(hass, entry, {"max_temp": 79})
+    assert coordinator.skip_reload == 0
+    assert coordinator.settings.max_temp == 78

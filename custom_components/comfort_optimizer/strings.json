@@ -521,6 +521,9 @@
     "zone_overrides_invalid": {
       "message": "With this change the comfort settings of the zone {zone} no longer fit together. Change or clear its overrides first."
     },
+    "not_loaded": {
+      "message": "Comfort Optimizer is not running right now (it is unloaded or reloading). Try again in a moment."
+    },
     "zone_not_found": {
       "message": "This zone was not found."
     }
