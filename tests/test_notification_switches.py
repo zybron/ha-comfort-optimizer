@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.comfort_optimizer import coordinator as coordinator_module
-from custom_components.comfort_optimizer.core.windows import NOTIFY_OPEN, STATE_OPEN
+from custom_components.comfort_optimizer.core.windows import NOTIFY_FORGOTTEN, NOTIFY_OPEN, STATE_OPEN, notify_close
 from custom_components.comfort_optimizer.live import async_set_home_flags, async_set_zone_flags
 from tests.test_coordinator import (
     AFTERNOON,
@@ -25,7 +25,6 @@ from tests.test_coordinator import (
     zone_named,
 )
 from tests.test_windows_flow import SCRIPT, Advice, Inbox, make_entry, script_entry, tap, tick
-
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +86,11 @@ async def test_window_suggestions_off_sends_nothing_but_machine_runs(
     eid = switch_id(hass, entry, "window_suggestions")
     assert hass.states.get(eid).state == "on"
 
+    # With the switch on, the notice goes out (so its absence below means something).
+    await coordinator.notifier.async_window_action(NOTIFY_OPEN, None)
+    assert len(inbox.script) == 1
+    inbox.script.clear()
+
     await hass.services.async_call("switch", "turn_off", {"entity_id": eid}, blocking=True)
     assert hass.states.get(eid).state == "off"
     assert entry.options["window_suggestions"] is False
@@ -108,6 +112,29 @@ async def test_window_suggestions_off_sends_nothing_but_machine_runs(
     await coordinator.notifier.async_window_action(NOTIFY_OPEN, None)
     assert len(inbox.script) == 1
     reload_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "action",
+    [NOTIFY_OPEN, notify_close(0), notify_close(1), notify_close(2), NOTIFY_FORGOTTEN],
+)
+async def test_window_suggestions_covers_every_window_notice(
+    hass: HomeAssistant, world: World, inbox: Inbox, hass_storage: dict, action
+) -> None:
+    entry = script_entry(hass, hass_storage)
+    coordinator = await setup(hass, entry)
+    eid = switch_id(hass, entry, "window_suggestions")
+
+    await coordinator.notifier.async_window_action(action, "reason")
+    assert len(inbox.script) == 1
+
+    await hass.services.async_call("switch", "turn_off", {"entity_id": eid}, blocking=True)
+    await coordinator.notifier.async_window_action(action, "reason")
+    assert len(inbox.script) == 1
+
+    await hass.services.async_call("switch", "turn_on", {"entity_id": eid}, blocking=True)
+    await coordinator.notifier.async_window_action(action, "reason")
+    assert len(inbox.script) == 2
 
 
 async def test_comfort_alerts_off_for_one_zone_only(

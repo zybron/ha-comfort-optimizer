@@ -27,7 +27,11 @@ async def async_setup_entry(
     """Add the home switches, then each zone's switch to its subentry."""
     coordinator = entry.runtime_data
     async_add_entities(
-        [EnabledSwitch(coordinator), WindowsOpenSwitch(coordinator), WindowSuggestionsSwitch(coordinator)]
+        [
+            EnabledSwitch(coordinator),
+            WindowsOpenSwitch(coordinator),
+            WindowSuggestionsSwitch(coordinator),
+        ]
     )
     for zone_id in coordinator.zones:
         async_add_entities(
