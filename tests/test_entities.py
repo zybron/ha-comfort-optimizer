@@ -413,15 +413,12 @@ async def test_zone_cost_sensor_state(
     coordinator.async_update_listeners()
 
     state = state_of(hass, "sensor.whole_house_cost_today")
-    assert float(state.state) == pytest.approx(
-        coordinator.monitor.zone_cost_today(zone.zone_id)
-    )
-    assert float(state.state) >= 0.75
+    assert float(state.state) == pytest.approx(2.0 * 0.25 + 1.0 * 0.25)
     assert state.attributes["device_class"] == SensorDeviceClass.MONETARY
     assert state.attributes["unit_of_measurement"] == hass.config.currency
     assert state.attributes["state_class"] == SensorStateClass.TOTAL
     assert state.attributes["last_reset"] == dt_util.start_of_local_day().isoformat()
-    assert coordinator.cost_today >= float(state.state)
+    assert coordinator.cost_today == pytest.approx(float(state.state))
 
 
 async def test_cost_and_minutes_sensors(

@@ -733,6 +733,33 @@ async def test_cost_today_includes_the_dehumidifier(
     assert coordinator.cost_today == pytest.approx((0.75 + 0.1) * 0.15)
 
 
+async def test_cycle_splits_zone_cost_into_hvac_and_dehumidifier(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World
+) -> None:
+    world.climate(hvac_action="cooling")
+    hass.states.async_set(DEHUM, "on", {"device_class": "dehumidifier"})
+    entry = make_entry(hass, [zone_data(dehumidifier=DEHUM, dehum_rated_w=400)])
+    coordinator = await setup(hass, entry)
+
+    await run_cycle(hass, freezer, coordinator)
+
+    zone = zone_named(coordinator)
+    sample = zone.samples[0]
+    assert sample.e_cool == pytest.approx(0.75)
+    assert sample.e_dehum == pytest.approx(0.1)
+    monitor = coordinator.monitor
+    assert monitor.zone_hvac_cost_today(zone.zone_id) == pytest.approx(
+        (sample.e_cool + sample.e_heat) * 0.15
+    )
+    assert monitor.zone_dehum_cost_today(zone.zone_id) == pytest.approx(0.1 * 0.15)
+    assert monitor.zone_cost_today(zone.zone_id) == pytest.approx(
+        monitor.zone_hvac_cost_today(zone.zone_id) + monitor.zone_dehum_cost_today(zone.zone_id)
+    )
+    assert sum(monitor.zone_cost_today(z) for z in coordinator.zones) == pytest.approx(
+        coordinator.cost_today
+    )
+
+
 # --- final review M5: a manual pause is not counted ---
 
 

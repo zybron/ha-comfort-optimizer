@@ -313,7 +313,8 @@ class ComfortMonitor:
 
     def zone_cost_today(self, zone_id: str) -> float:
         """The zone's HVAC and dehumidifier cost so far today."""
-        return self.zone_hvac_cost_today(zone_id) + self.zone_dehum_cost_today(zone_id)
+        self._roll(dt_util.utcnow())
+        return self._zone_hvac_cost.get(zone_id, 0.0) + self._zone_dehum_cost.get(zone_id, 0.0)
 
     @property
     def cost_today(self) -> float:
