@@ -216,8 +216,11 @@ class ComfortMonitor:
         self._zone_hvac_cost: dict[str, float] = {}
         self._zone_dehum_cost: dict[str, float] = {}
         # What the zone's baseline (its plain thermostat and dehumidifier)
-        # would have cost today.
+        # would have cost today, and what the zone actually cost in the same
+        # steps (the steps the baseline ran, with the dehumidifier only where
+        # the baseline simulated it).
         self._zone_baseline_cost: dict[str, float] = {}
+        self._zone_matched_cost: dict[str, float] = {}
 
     def _roll(self, now: datetime) -> None:
         """Reset today's counters at the local date change, the month's at the month change."""
@@ -230,6 +233,7 @@ class ComfortMonitor:
         self._zone_hvac_cost.clear()
         self._zone_dehum_cost.clear()
         self._zone_baseline_cost.clear()
+        self._zone_matched_cost.clear()
         for count in self._zones.values():
             count.today = 0.0
             if new_month:
@@ -320,29 +324,29 @@ class ComfortMonitor:
         self._roll(dt_util.utcnow())
         return self._zone_hvac_cost.get(zone_id, 0.0) + self._zone_dehum_cost.get(zone_id, 0.0)
 
-    def add_baseline_cost(self, zone_id: str, cost: float) -> None:
-        """Add the cost the zone's baseline would have had in one step. Non-finite: ignored."""
+    def add_baseline_cost(self, zone_id: str, cost: float, matched_actual: float) -> None:
+        """Add one step's baseline cost and the zone's actual cost of the same step.
+
+        Both are ignored if either is not finite.
+        """
         self._roll(dt_util.utcnow())
-        if math.isfinite(cost):
+        if math.isfinite(cost) and math.isfinite(matched_actual):
             self._zone_baseline_cost[zone_id] = self._zone_baseline_cost.get(zone_id, 0.0) + cost
+            self._zone_matched_cost[zone_id] = (
+                self._zone_matched_cost.get(zone_id, 0.0) + matched_actual
+            )
 
     def zone_baseline_cost_today(self, zone_id: str) -> float:
         """The zone's baseline cost so far today."""
         self._roll(dt_util.utcnow())
         return self._zone_baseline_cost.get(zone_id, 0.0)
 
-    def zone_saved_today(self, zone_id: str, include_dehum: bool) -> float:
-        """The baseline cost today minus the zone's actual cost today.
-
-        The actual cost is the HVAC's, plus the dehumidifier's with
-        `include_dehum`; the baseline never simulates a dehumidifier the
-        caller leaves out, so both sides then agree on what they count.
-        """
+    def zone_saved_today(self, zone_id: str) -> float:
+        """The baseline cost today minus the zone's actual cost of the same steps."""
         self._roll(dt_util.utcnow())
-        actual = self._zone_hvac_cost.get(zone_id, 0.0)
-        if include_dehum:
-            actual += self._zone_dehum_cost.get(zone_id, 0.0)
-        return self._zone_baseline_cost.get(zone_id, 0.0) - actual
+        return self._zone_baseline_cost.get(zone_id, 0.0) - self._zone_matched_cost.get(
+            zone_id, 0.0
+        )
 
     @property
     def cost_today(self) -> float:
@@ -354,7 +358,12 @@ class ComfortMonitor:
         """Forget the zones not in `zone_ids` (removed zones)."""
         for zone_id in set(self._zones) - set(zone_ids):
             del self._zones[zone_id]
-        for costs in (self._zone_hvac_cost, self._zone_dehum_cost, self._zone_baseline_cost):
+        for costs in (
+            self._zone_hvac_cost,
+            self._zone_dehum_cost,
+            self._zone_baseline_cost,
+            self._zone_matched_cost,
+        ):
             for zone_id in set(costs) - set(zone_ids):
                 del costs[zone_id]
 
@@ -368,6 +377,7 @@ class ComfortMonitor:
             "zone_hvac_cost": dict(self._zone_hvac_cost),
             "zone_dehum_cost": dict(self._zone_dehum_cost),
             "zone_baseline_cost": dict(self._zone_baseline_cost),
+            "zone_matched_cost": dict(self._zone_matched_cost),
             "zones": {zone_id: c.to_dict() for zone_id, c in self._zones.items()},
         }
 
@@ -392,6 +402,7 @@ class ComfortMonitor:
         monitor._zone_hvac_cost = _load_costs(data.get("zone_hvac_cost"))
         monitor._zone_dehum_cost = _load_costs(data.get("zone_dehum_cost"))
         monitor._zone_baseline_cost = _load_costs(data.get("zone_baseline_cost"))
+        monitor._zone_matched_cost = _load_costs(data.get("zone_matched_cost"))
         for zone_id, raw in zones.items():
             count = _ZoneCount.from_dict(raw)
             if not isinstance(zone_id, str) or count is None:

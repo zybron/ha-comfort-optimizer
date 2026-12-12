@@ -34,6 +34,7 @@ for a manual change (the status is reported all the same).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import deque
 from collections.abc import Callable, Coroutine, Iterable, Mapping
@@ -320,6 +321,9 @@ class ZoneRuntime:
         self.baseline: BaselineSchedule | None = None
         self.dehum_baseline: DehumSchedule | None = None
         self.left_shadow_at: datetime | None = None
+        # One baseline learn at a time; the background first-shadow-off learn.
+        self._baseline_lock = asyncio.Lock()
+        self._baseline_task: asyncio.Task[None] | None = None
         # The baseline's simulated indoor temperature and RH, reset to the
         # real ones at local midnight (and set from them on first use after a
         # restart); memory only.
@@ -576,19 +580,47 @@ class ZoneRuntime:
         the device's settings.
 
         Every turn-off stores `left_shadow_at`; the first one for a zone with
-        no baseline also learns the baseline from the 28 days before now.
+        no baseline also learns the baseline from the 28 days before now, in
+        the background after the switch (the recorder read must not delay the
+        regain of control).
         """
         if not self.shadow and shadow:
             await self._shadow_release(self)
         if self.shadow and not shadow:
             self.mark_urgent()
             self.left_shadow_at = dt_util.utcnow()
-            if self.baseline is None:
-                await self._async_learn_baseline(self.left_shadow_at)
         self.shadow = shadow
         self._shadow_logged = None
         await self.async_save_state()
+        if not shadow and self.baseline is None and self.left_shadow_at is not None:
+            self._start_baseline_task(self.left_shadow_at)
         await self._request_refresh()
+
+    def _start_baseline_task(self, end: datetime) -> None:
+        """Learn the baseline from the 28 days before `end` in the background."""
+        if self._baseline_task is not None and not self._baseline_task.done():
+            return
+        self._baseline_task = self._hass.async_create_background_task(
+            self._async_first_baseline(end), f"comfort_optimizer baseline {self.zone_id}"
+        )
+
+    async def _async_first_baseline(self, end: datetime) -> None:
+        """The background learn of a zone's first baseline; never raises."""
+        try:
+            if self.baseline is None and await self._async_learn_baseline(end):
+                await self.async_save_state()
+                await self._request_refresh()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the baseline never breaks the zone
+            _LOGGER.warning("Zone %s: could not learn the baseline", self.name, exc_info=True)
+
+    async def async_cancel_baseline(self) -> None:
+        """Stop a running background learn (at unload)."""
+        task, self._baseline_task = self._baseline_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.wait({task})
 
     async def async_relearn_baseline(self) -> None:
         """Learn the baseline again, from the 28 days before shadow mode was left.
@@ -610,9 +642,10 @@ class ZoneRuntime:
         """
         start, end = window_before(end)
         try:
-            derived = await async_derive_baselines(
-                self._hass, self._home_cfg, self.cfg, self.settings, start, end
-            )
+            async with self._baseline_lock:
+                derived = await async_derive_baselines(
+                    self._hass, self._home_cfg, self.cfg, self.settings, start, end
+                )
         except Exception:  # noqa: BLE001 - the baseline never breaks the zone
             _LOGGER.exception("Zone %s: could not learn the baseline", self.name)
             return False
@@ -1003,7 +1036,7 @@ class ZoneRuntime:
         """What the zone saved today against its baseline; None without a baseline."""
         if self.baseline is None:
             return None
-        return self._monitor.zone_saved_today(self.zone_id, self.baseline_includes_dehum)
+        return self._monitor.zone_saved_today(self.zone_id)
 
     def _add_baseline_cost(self, sample: Sample, price: float) -> None:
         """Run the baseline one step on the sampled step; add its cost if the step is today.
@@ -1012,6 +1045,10 @@ class ZoneRuntime:
         real ones and then follows its own simulation. Nothing runs without a
         baseline or a thermal model. The baseline keeps running in shadow
         mode, where it should sit near the actual cost.
+
+        The actual cost of the same step that it is compared with goes to the
+        monitor alongside: the dehumidifier's only when this step's baseline
+        simulated one, so the two sides always cover the same steps.
         """
         if self.baseline is None or self.params is None:
             return
@@ -1028,6 +1065,7 @@ class ZoneRuntime:
             self.baseline.heat[cell],
         )
         e_dehum = 0.0
+        dehum_ran = False
         rh_next = self.baseline_rh
         if self.baseline_includes_dehum:
             assert self.dehum_baseline is not None
@@ -1046,12 +1084,16 @@ class ZoneRuntime:
                         self._dehum_step_kwh(),
                         self.unit,
                     )
+                    dehum_ran = True
                 except ValueError as err:
                     _LOGGER.debug("Zone %s: baseline RH step failed: %s", self.name, err)
                     e_dehum, rh_next = 0.0, self.baseline_rh
         self.baseline_t, self.baseline_rh = t_next, rh_next
         if local.date() == dt_util.now().date():
-            self._monitor.add_baseline_cost(self.zone_id, (e_cool + e_heat + e_dehum) * price)
+            actual = sample.e_cool + sample.e_heat + (sample.e_dehum if dehum_ran else 0.0)
+            self._monitor.add_baseline_cost(
+                self.zone_id, (e_cool + e_heat + e_dehum) * price, actual * price
+            )
 
     def _update_occupancy(self, home: HomeInputs) -> bool:
         """Update the occupied flag; True if the zone just became occupied."""

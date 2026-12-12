@@ -448,6 +448,8 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
             task.cancel()
         if seeds:
             await asyncio.wait(seeds)
+        for zone in self.zones.values():
+            await zone.async_cancel_baseline()
         async with self._lock:
             now_local = dt_util.now()
             await self._async_release(now_local)

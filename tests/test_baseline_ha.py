@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -9,15 +10,17 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.recorder import Recorder
+from homeassistant.components.recorder import history as recorder_history
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.comfort_optimizer import zone as zone_module
 from custom_components.comfort_optimizer.baseline import (
+    _setpoint,
     BASELINE_DAYS,
     Baselines,
     async_derive_baselines,
@@ -37,6 +40,7 @@ from custom_components.comfort_optimizer.core.baseline import (
 from custom_components.comfort_optimizer.core.types import ComfortSettings, HumidityParams
 from custom_components.comfort_optimizer.core.validation import UNIT_F
 from custom_components.comfort_optimizer.monitor import ComfortMonitor
+from custom_components.comfort_optimizer.zone import ZoneStatus
 from custom_components.comfort_optimizer.store import _encode_humidity
 from tests.test_coordinator import (
     AFTERNOON,
@@ -123,6 +127,16 @@ async def set_shadow(hass: HomeAssistant, on: bool) -> None:
     await hass.services.async_call(
         "switch", "turn_on" if on else "turn_off", {ATTR_ENTITY_ID: SHADOW}, blocking=True
     )
+    await hass.async_block_till_done()
+    await settle_baseline(hass)
+
+
+async def settle_baseline(hass: HomeAssistant) -> None:
+    """Wait for the zones' background baseline learns."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        for zone in entry.runtime_data.zones.values():
+            if zone._baseline_task is not None:
+                await zone._baseline_task
     await hass.async_block_till_done()
 
 
@@ -308,6 +322,168 @@ async def test_relearn_failure_keeps_the_baseline(
     assert zone.baseline is before
 
 
+class GatedDerive:
+    """A fake history read that waits for `gate`, and counts how many run at once."""
+
+    def __init__(self) -> None:
+        self.gate = asyncio.Event()
+        self.calls = 0
+        self.active = 0
+        self.peak = 0
+
+    async def __call__(self, *_args: Any) -> Baselines:
+        self.calls += 1
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            await self.gate.wait()
+        finally:
+            self.active -= 1
+        return Baselines(schedule(), None)
+
+
+async def yield_to_loop(times: int = 50) -> None:
+    """Let ready tasks run (the clock is frozen, so a timed sleep would never end)."""
+    for _ in range(times):
+        await asyncio.sleep(0)
+
+
+async def wait_until(condition: Any) -> None:
+    for _ in range(500):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition not reached")
+
+
+async def test_shadow_off_does_not_wait_for_the_history_and_keeps_the_regain(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    _, coordinator = await setup_main(hass, hass_storage, shadow=True)
+    zone = zone_named(coordinator)
+    derive = GatedDerive()
+
+    with (
+        patch.object(zone_module, "async_derive_baselines", derive),
+        patch.object(zone.climate, "adopt_state", wraps=zone.climate.adopt_state) as adopt,
+        patch.object(zone.climate, "apply", wraps=zone.climate.apply) as apply,
+    ):
+        switch = asyncio.create_task(zone.async_set_shadow(False))
+        await hass.async_block_till_done()
+        await yield_to_loop(200)
+        assert switch.done(), "async_set_shadow waited for the history read"
+        await wait_until(lambda: derive.calls == 1)
+        assert zone.shadow is False
+        assert zone.left_shadow_at is not None
+        assert zone.baseline is None  # the read is still in flight
+
+        # Cycles while it is: the regain of control is consumed as usual (the
+        # zone writes, or adopts the device's settings), not lost, and the
+        # zone is not paused for a "manual change".
+        await run_cycle(hass, freezer, coordinator)
+        assert apply.call_count + adopt.call_count >= 1
+        assert zone.pause_until is None and zone.status is not ZoneStatus.PAUSED_MANUAL
+
+        derive.gate.set()
+        await settle_baseline(hass)
+    assert zone.baseline is not None
+
+
+async def test_unload_cancels_a_running_baseline_learn(
+    hass: HomeAssistant, world: World, hass_storage: dict
+) -> None:
+    entry, coordinator = await setup_main(hass, hass_storage, shadow=True)
+    zone = zone_named(coordinator)
+    derive = GatedDerive()
+
+    with patch.object(zone_module, "async_derive_baselines", derive):
+        await zone.async_set_shadow(False)
+        await wait_until(lambda: derive.calls == 1)
+        task = zone._baseline_task
+        assert task is not None
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    assert task.cancelled()
+    assert derive.active == 0
+
+
+async def test_two_baseline_learns_never_run_at_once(
+    hass: HomeAssistant, world: World, hass_storage: dict
+) -> None:
+    _, coordinator = await setup_main(hass, hass_storage, shadow=True)
+    zone = zone_named(coordinator)
+    derive = GatedDerive()
+
+    with patch.object(zone_module, "async_derive_baselines", derive):
+        await zone.async_set_shadow(False)  # the first learn, in the background
+        await wait_until(lambda: derive.calls == 1)
+        relearn = asyncio.create_task(zone.async_relearn_baseline())
+        await yield_to_loop()
+        assert derive.calls == 1  # the second waits for the first
+
+        derive.gate.set()
+        await relearn
+        await settle_baseline(hass)
+
+    assert derive.calls == 2
+    assert derive.peak == 1
+
+
+async def test_a_raising_recorder_keeps_the_baseline_and_warns(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    world: World,
+    hass_storage: dict,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with patch.object(zone_module, "async_seed_samples", AsyncMock(return_value=[])):
+        _, coordinator = await setup_main(
+            hass, hass_storage, shadow=False, baseline=schedule().to_dict()
+        )
+        zone = zone_named(coordinator)
+        before = zone.baseline
+        await async_wait_recording_done(hass)
+
+        with patch.object(
+            recorder_history, "get_significant_states", side_effect=RuntimeError("no session")
+        ):
+            await press(hass, RELEARN)
+
+    assert zone.baseline is before
+    assert "Could not read the recorder history of climate.test_main: no session" in caplog.text
+    assert "No history of climate.test_main" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("mode", "attrs", "expected"),
+    [
+        # heat and cool: the single temperature wins over a stale range.
+        ("heat", {"temperature": 70, "target_temp_low": 60, "target_temp_high": 80}, (70, 70)),
+        ("cool", {"temperature": 74, "target_temp_low": 60, "target_temp_high": 80}, (74, 74)),
+        # ... and without one the range ends do.
+        ("heat", {"target_temp_low": 66, "target_temp_high": 78}, (66, 78)),
+        ("cool", {"target_temp_low": 66, "target_temp_high": 78}, (66, 78)),
+        # heat_cool and auto: the range ends win over a stale single temperature.
+        ("heat_cool", {"temperature": 70, "target_temp_low": 66, "target_temp_high": 78}, (66, 78)),
+        ("auto", {"temperature": 70, "target_temp_low": 66, "target_temp_high": 78}, (66, 78)),
+        # ... and without a range the temperature serves for both.
+        ("heat_cool", {"temperature": 70}, (70, 70)),
+        ("heat_cool", {"temperature": 70, "target_temp_low": None}, (70, 70)),
+        # unavailable states and missing values stay missing.
+        ("unavailable", {}, (None, None)),
+        ("cool", {}, (None, None)),
+    ],
+)
+def test_setpoint_choice_follows_the_mode(
+    mode: str, attrs: dict[str, Any], expected: tuple[float | None, float | None]
+) -> None:
+    point = _setpoint(State("climate.x", mode, attrs), UNIT_F, UNIT_F)
+
+    assert point.mode == mode
+    assert (point.low, point.high) == expected
+
+
 # --- the sensors ---
 
 
@@ -322,8 +498,8 @@ async def test_saved_today_is_baseline_minus_hvac(
         left_shadow_at="2026-07-10T12:00:00+00:00",
     )
     zone = zone_named(coordinator)
-    coordinator.monitor.add_baseline_cost(zone.zone_id, 1.00)
-    coordinator.monitor.add_cost(2.0, 0.25, zone.zone_id)  # HVAC: 0.50
+    coordinator.monitor.add_baseline_cost(zone.zone_id, 1.00, 0.50)
+    coordinator.monitor.add_cost(9.0, 0.25, zone.zone_id)  # steps the baseline never ran
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
 
@@ -347,74 +523,167 @@ async def test_saved_today_is_baseline_minus_hvac(
     assert home_state.attributes["device_class"] == SensorDeviceClass.MONETARY
 
 
-async def test_saved_today_includes_dehumidifier_both_sides(
-    hass: HomeAssistant, world: World, hass_storage: dict
-) -> None:
-    hass.states.async_set(DEHUM, "off", {"humidity": 50})
-    entry = make_entry(hass, [zone_data(**{CONF_DEHUMIDIFIER: DEHUM})])
+async def dehum_zone(
+    hass: HomeAssistant, hass_storage: dict, *, hparams: bool, **state: Any
+) -> tuple[Any, Any]:
+    """A shadow-mode zone with a dehumidifier that idles its thermostat at 70 percent RH.
+
+    The real dehumidifier is on (0.1 kWh a step); the baseline's schedule
+    targets 50 percent, also on. The baseline's thermostat idles.
+    """
+    hass.states.async_set(DEHUM, "on", {"humidity": 50})
+    entry = make_entry(hass, [zone_data(**{CONF_DEHUMIDIFIER: DEHUM, CONF_DEHUM_RATED_W: 400})])
     store_zone(
         hass_storage,
         entry,
         "Main",
-        shadow=False,
-        baseline=schedule().to_dict(),
-        dehum_baseline=dehum_schedule().to_dict(),
+        params=PARAMS,
+        shadow=True,
+        baseline=schedule(cool=90.0, heat=50.0).to_dict(),
+        dehum_baseline=dehum_schedule(target=50.0).to_dict(),
+        **state,
     )
-    zone_id = next(iter(entry.subentries))
-    hass_storage[f"{DOMAIN}.{entry.entry_id}.{zone_id}"]["data"]["humidity"] = _encode_humidity(
-        HPARAMS
-    )
-    coordinator = await setup(hass, entry)
+    if hparams:
+        zone_id = next(iter(entry.subentries))
+        hass_storage[f"{DOMAIN}.{entry.entry_id}.{zone_id}"]["data"]["humidity"] = (
+            _encode_humidity(HPARAMS)
+        )
+    return entry, await setup(hass, entry)
+
+
+async def test_saved_today_includes_dehumidifier_both_sides(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    world.climate(hvac_action="cooling", current_temperature=76, current_humidity=70)
+    _, coordinator = await dehum_zone(hass, hass_storage, hparams=True)
     zone = zone_named(coordinator)
     assert zone.baseline_includes_dehum
-    coordinator.monitor.add_baseline_cost(zone.zone_id, 1.00)  # HVAC and dehumidifier
-    coordinator.monitor.add_cost(2.0, 0.25, zone.zone_id, dehum_kwh=1.0)  # 0.50 + 0.25
-    coordinator.async_update_listeners()
-    await hass.async_block_till_done()
+    monitor = coordinator.monitor
 
+    await run_cycle(hass, freezer, coordinator)
+
+    # Real: cooling 0.75 kWh and the dehumidifier 0.1 kWh. Baseline: the
+    # thermostat idles and its dehumidifier runs one 0.1 kWh step.
+    assert monitor.zone_baseline_cost_today(zone.zone_id) == pytest.approx(0.1 * 0.15)
+    assert zone.saved_today() == pytest.approx(0.1 * 0.15 - (0.75 + 0.1) * 0.15)
     state = hass.states.get(SAVED_ZONE)
     assert state is not None
-    assert float(state.state) == pytest.approx(1.00 - 0.75)
+    assert float(state.state) == pytest.approx(zone.saved_today())
     assert state.attributes["dehumidifier_included"] is True
 
 
 async def test_dehum_excluded_without_humidity_model(
-    hass: HomeAssistant, world: World, hass_storage: dict
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
 ) -> None:
     # A dehumidifier and its schedule, but no fitted humidity model: the
-    # dehumidifier is out of both sides.
-    hass.states.async_set(DEHUM, "off", {"humidity": 50})
-    _, coordinator = await setup_main(
-        hass,
-        hass_storage,
-        zone={CONF_DEHUMIDIFIER: DEHUM},
-        shadow=False,
-        baseline=schedule().to_dict(),
-        dehum_baseline=dehum_schedule().to_dict(),
-    )
+    # baseline adds no dehumidifier energy, and the real one is not counted.
+    world.climate(hvac_action="cooling", current_temperature=76, current_humidity=70)
+    _, coordinator = await dehum_zone(hass, hass_storage, hparams=False)
     zone = zone_named(coordinator)
     assert zone.hparams is None
-    coordinator.monitor.add_baseline_cost(zone.zone_id, 1.00)
-    coordinator.monitor.add_cost(2.0, 0.25, zone.zone_id, dehum_kwh=1.0)
-    coordinator.async_update_listeners()
-    await hass.async_block_till_done()
+    monitor = coordinator.monitor
 
+    await run_cycle(hass, freezer, coordinator)
+
+    assert monitor.zone_dehum_cost_today(zone.zone_id) == pytest.approx(0.1 * 0.15)
+    assert monitor.zone_baseline_cost_today(zone.zone_id) == 0.0  # no dehumidifier energy
+    assert zone.saved_today() == pytest.approx(-0.75 * 0.15)
     state = hass.states.get(SAVED_ZONE)
     assert state is not None
-    assert float(state.state) == pytest.approx(1.00 - 0.50)
     assert state.attributes["dehumidifier_included"] is False
+
+
+async def test_dehumidifier_inclusion_flipping_mid_day_keeps_both_sides_on_the_same_steps(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    world.climate(hvac_action="idle", current_temperature=76, current_humidity=70)
+    _, coordinator = await dehum_zone(hass, hass_storage, hparams=False)
+    zone = zone_named(coordinator)
+    monitor = coordinator.monitor
+
+    await run_cycle(hass, freezer, coordinator)  # no humidity model: left out
+    assert zone.saved_today() == 0.0
+    zone.hparams = HPARAMS  # fitted meanwhile
+    await run_cycle(hass, freezer, coordinator)  # included from this step on
+
+    # The real dehumidifier ran both steps; only the second is compared with
+    # the baseline's one 0.1 kWh step.
+    assert monitor.zone_dehum_cost_today(zone.zone_id) == pytest.approx(2 * 0.1 * 0.15)
+    assert monitor.zone_baseline_cost_today(zone.zone_id) == pytest.approx(0.1 * 0.15)
+    assert zone.saved_today() == pytest.approx(0.0)
+
+
+async def test_baseline_adds_no_dehumidifier_energy_without_a_humidity_model(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    world.climate(hvac_action="idle", current_temperature=76, current_humidity=70)
+    _, coordinator = await dehum_zone(hass, hass_storage, hparams=False)
+    zone = zone_named(coordinator)
+
+    await run_cycle(hass, freezer, coordinator)
+    await run_cycle(hass, freezer, coordinator)
+
+    assert zone.samples  # steps ran
+    assert coordinator.monitor.zone_baseline_cost_today(zone.zone_id) == 0.0
+
+
+async def test_actual_cost_before_the_snapshot_is_not_counted_against_savings(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    world.climate(hvac_action="cooling", current_temperature=76)
+    _, coordinator = await setup_main(hass, hass_storage, params=True, shadow=True)
+    zone = zone_named(coordinator)
+    monitor = coordinator.monitor
+
+    await run_cycle(hass, freezer, coordinator)  # a step before any baseline
+    assert zone.baseline is None
+    assert monitor.zone_hvac_cost_today(zone.zone_id) == pytest.approx(0.75 * 0.15)
+    with patch.object(zone_module, "async_derive_baselines", derived(cool=70.0)):
+        await set_shadow(hass, False)
+    assert zone.baseline is not None
+    assert zone.saved_today() == 0.0  # nothing compared yet
+
+    await run_cycle(hass, freezer, coordinator)
+
+    (before, after) = zone.samples[-2:]
+    e_cool, e_heat, _ = baseline_step(PARAMS, after.t_in, after.t_out, 70.0, 60.0)
+    assert monitor.zone_hvac_cost_today(zone.zone_id) == pytest.approx(2 * 0.75 * 0.15)
+    assert zone.saved_today() == pytest.approx((e_cool + e_heat) * 0.15 - 0.75 * 0.15)
+
+
+async def test_without_a_thermal_model_the_baseline_does_not_run_and_saves_nothing(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    # After Reset learning the model is gone: no baseline steps, and the real
+    # cost is not held against the savings.
+    world.climate(hvac_action="cooling", current_temperature=76)
+    _, coordinator = await setup_main(
+        hass, hass_storage, params=False, shadow=True, baseline=schedule().to_dict()
+    )
+    zone = zone_named(coordinator)
+    assert zone.params is None
+
+    await run_cycle(hass, freezer, coordinator)
+
+    assert coordinator.monitor.zone_hvac_cost_today(zone.zone_id) > 0
+    assert zone.baseline_t is None
+    assert zone.saved_today() == 0.0
+    state = hass.states.get(SAVED_ZONE)
+    assert state is not None
+    assert float(state.state) == 0.0
 
 
 def test_monitor_saved_today_helper() -> None:
     monitor = ComfortMonitor()
-    monitor.add_baseline_cost("z", 1.0)
-    monitor.add_baseline_cost("z", float("nan"))  # ignored
-    monitor.add_cost(2.0, 0.25, "z", dehum_kwh=1.0)
+    monitor.add_baseline_cost("z", 1.0, 0.25)
+    monitor.add_baseline_cost("z", 0.5, 0.25)
+    monitor.add_baseline_cost("z", float("nan"), 0.1)  # ignored
+    monitor.add_baseline_cost("z", 0.1, float("inf"))  # ignored
+    monitor.add_cost(2.0, 0.25, "z", dehum_kwh=1.0)  # not what savings compare with
 
-    assert monitor.zone_baseline_cost_today("z") == pytest.approx(1.0)
-    assert monitor.zone_saved_today("z", True) == pytest.approx(0.25)
-    assert monitor.zone_saved_today("z", False) == pytest.approx(0.50)
-    assert monitor.zone_saved_today("other", True) == 0.0
+    assert monitor.zone_baseline_cost_today("z") == pytest.approx(1.5)
+    assert monitor.zone_saved_today("z") == pytest.approx(1.0)
+    assert monitor.zone_saved_today("other") == 0.0
 
 
 async def test_no_baseline_unavailable(
@@ -442,9 +711,8 @@ async def test_home_saved_today_sums_the_zones_with_a_baseline(
     store_zone(hass_storage, entry, "Main", shadow=False, baseline=schedule().to_dict())
     coordinator = await setup(hass, entry)
     main, second = zone_named(coordinator, "Main"), zone_named(coordinator, "Second")
-    coordinator.monitor.add_baseline_cost(main.zone_id, 1.0)
-    coordinator.monitor.add_baseline_cost(second.zone_id, 5.0)  # no baseline: not counted
-    coordinator.monitor.add_cost(1.0, 0.25, main.zone_id)
+    coordinator.monitor.add_baseline_cost(main.zone_id, 1.0, 0.25)
+    coordinator.monitor.add_baseline_cost(second.zone_id, 5.0, 0.0)  # no baseline: not counted
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
 
@@ -484,7 +752,8 @@ async def test_baseline_cost_accumulates_per_sampled_step(
         (e_cool + e_heat + e_cool_2 + e_heat_2) * price
     )
     assert zone.baseline_t == pytest.approx(t_next_2)
-    assert coordinator.monitor.zone_saved_today(zone.zone_id, False) == pytest.approx(
+    # Both steps ran the baseline: the real cost of the same steps is the whole of today's.
+    assert coordinator.monitor.zone_saved_today(zone.zone_id) == pytest.approx(
         coordinator.monitor.zone_baseline_cost_today(zone.zone_id)
         - coordinator.monitor.zone_hvac_cost_today(zone.zone_id)
     )
@@ -560,7 +829,7 @@ async def test_baseline_survives_restart(
     derive = AsyncMock(return_value=Baselines(schedule(cool=71.5), dehum_schedule(45.0)))
     with patch.object(zone_module, "async_derive_baselines", derive):
         await set_shadow(hass, False)
-    coordinator.monitor.add_baseline_cost(zone.zone_id, 0.40)
+    coordinator.monitor.add_baseline_cost(zone.zone_id, 0.40, 0.15)
     saved = (zone.baseline, zone.dehum_baseline, zone.left_shadow_at)
     assert all(item is not None for item in saved)
     await coordinator._async_save(force=True)
@@ -574,6 +843,7 @@ async def test_baseline_survives_restart(
     assert entry.runtime_data.monitor.zone_baseline_cost_today(zone.zone_id) == pytest.approx(
         0.40
     )
+    assert entry.runtime_data.monitor.zone_saved_today(zone.zone_id) == pytest.approx(0.25)
     # A restart does not take another snapshot.
     with patch.object(zone_module, "async_derive_baselines", derive):
         await set_shadow(hass, True)
@@ -596,19 +866,23 @@ async def test_a_malformed_stored_baseline_is_dropped(
 
 def test_monitor_baseline_cost_round_trip_and_old_data() -> None:
     monitor = ComfortMonitor()
-    monitor.add_baseline_cost("z", 0.5)
-    monitor.add_baseline_cost("gone", 0.25)
+    monitor.add_baseline_cost("z", 0.5, 0.2)
+    monitor.add_baseline_cost("gone", 0.25, 0.1)
 
     restored = ComfortMonitor.from_dict(monitor.to_dict())
     assert restored is not None
     assert restored.zone_baseline_cost_today("z") == pytest.approx(0.5)
+    assert restored.zone_saved_today("z") == pytest.approx(0.3)
 
     old = monitor.to_dict()
     del old["zone_baseline_cost"]
+    del old["zone_matched_cost"]
     older = ComfortMonitor.from_dict(old)
     assert older is not None
     assert older.zone_baseline_cost_today("z") == 0.0
+    assert older.zone_saved_today("z") == 0.0
 
     restored.retain({"z"})
     assert restored.zone_baseline_cost_today("gone") == 0.0
     assert "gone" not in restored.to_dict()["zone_baseline_cost"]
+    assert "gone" not in restored.to_dict()["zone_matched_cost"]

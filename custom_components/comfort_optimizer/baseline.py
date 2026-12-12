@@ -42,6 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 # The history window a baseline is derived from.
 BASELINE_DAYS = 28
 _NO_STATE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+_SINGLE_MODES = ("heat", "cool")
 
 
 class Baselines(NamedTuple):
@@ -170,14 +171,19 @@ def _temperature(value: Any, system_unit: str, ha_unit: str) -> float | None:
 def _setpoint(state: State, system_unit: str, ha_unit: str) -> SetpointPoint:
     """The thermostat's point: its hvac mode and setpoints, in the home unit.
 
-    The range attributes when the thermostat has them, else its single
-    temperature for both ends. An unavailable or unknown state, or missing
+    In heat and cool the single temperature when it is there (a range left
+    over from another mode is stale), else the range ends; in every other
+    mode (heat_cool, auto) the range ends when either is there, else the
+    single temperature for both. An unavailable or unknown state, or missing
     values, give a point that `derive_schedule` ignores.
     """
     attrs = state.attributes
     low, high = attrs.get("target_temp_low"), attrs.get("target_temp_high")
-    if low is None and high is None:
-        low = high = attrs.get("temperature")
+    single = attrs.get("temperature")
+    if state.state in _SINGLE_MODES and single is not None:
+        low = high = single
+    elif low is None and high is None:
+        low = high = single
     return SetpointPoint(
         t=state.last_updated,
         mode=state.state,
