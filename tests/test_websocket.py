@@ -14,6 +14,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import async_capture_events
 
 from custom_components.comfort_optimizer.const import CONF_CLIMATE, CONF_NAME
+from custom_components.comfort_optimizer.websocket import async_fire_pending_refresh
 from tests.test_coordinator import (
     AFTERNOON,
     CLIMATE_2,
@@ -358,18 +359,37 @@ async def test_update_zone_structural_fires_after_reload(
     hass: HomeAssistant, world: World, hass_ws_client
 ) -> None:
     entry = make_entry(hass, [zone_data()])
-    coordinator = await setup(hass, entry)
-    zone = zone_named(coordinator)
+    old = await setup(hass, entry)
+    zone = zone_named(old)
     client = await hass_ws_client(hass)
-    events = async_capture_events(hass, "lovelace_updated")
+    seen: list[tuple[bool, set[str]]] = []
 
+    def _on_event(event) -> None:
+        # At the event the home is already running again, with its entities.
+        seen.append(
+            (
+                entry.runtime_data is not old,
+                {
+                    item.unique_id
+                    for item in er.async_entries_for_config_entry(
+                        er.async_get(hass), entry.entry_id
+                    )
+                },
+            )
+        )
+
+    hass.bus.async_listen("lovelace_updated", _on_event)
     response = await _call(
         client, "update_zone", entry_id=entry.entry_id, zone_id=zone.zone_id,
         data={"bedroom": True},
     )
     assert response["success"]
     await hass.async_block_till_done()
-    assert len(events) == 1
+
+    assert len(seen) == 1
+    reloaded, unique_ids = seen[0]
+    assert reloaded
+    assert any(uid.startswith(f"{entry.entry_id}_{zone.zone_id}_") for uid in unique_ids)
 
 
 async def test_update_zone_time_comfort_value(
@@ -460,7 +480,10 @@ async def test_get_hides_notification_targets_from_non_admin(
     hass: HomeAssistant, world: World, hass_ws_client, hass_read_only_access_token
 ) -> None:
     entry = make_entry(
-        hass, [zone_data()], people=["person.a"], notify_services=["notify.x"]
+        hass,
+        [zone_data(people=["person.b"], hands_off=["switch.z"], notify_script="script.z")],
+        people=["person.a"],
+        notify_services=["notify.x"],
     )
     await setup(hass, entry)
     admin = await hass_ws_client(hass)
@@ -474,6 +497,9 @@ async def test_get_hides_notification_targets_from_non_admin(
         assert key not in limited["home"]
     assert limited["home"]["max_temp"] == full["home"]["max_temp"]
     assert limited["zones"][0]["data"]["climate"] == "climate.test_main"
+    for key in ("people", "hands_off", "notify_script"):
+        assert key in full["zones"][0]["data"]
+        assert key not in limited["zones"][0]["data"]
 
 
 async def test_get_survives_invalid_entry_settings(
@@ -517,3 +543,57 @@ async def test_update_home_no_partial_write(
     )
     assert response["error"]["code"] == "invalid_format"
     assert not entry.subentries[zone.zone_id].data["overrides"]
+
+
+async def test_noop_write_keeps_earlier_pending_refresh(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+
+    # A: a real change whose reload has not finished (the reload is stubbed).
+    await _call(client, "update_home", entry_id=entry.entry_id, values={"flat_price": 0.4})
+    # B: changes nothing.
+    response = await _call(
+        client, "update_home", entry_id=entry.entry_id, values={"flat_price": 0.4}
+    )
+    assert response["success"]
+    assert not events
+
+    # The reload of A now finishes its setup: the refresh still fires, once.
+    async_fire_pending_refresh(hass, entry.entry_id)
+    async_fire_pending_refresh(hass, entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(events) == 1
+
+
+async def test_structural_write_refused_while_not_loaded(
+    hass: HomeAssistant, world: World, hass_ws_client
+) -> None:
+    world.climate(CLIMATE_2)
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    before = dict(entry.options)
+
+    for command, fields in (
+        ("update_home", {"values": {"flat_price": 0.9}}),
+        ("add_zone", {"data": ENTRY_ADD}),
+        ("update_zone", {"zone_id": zone.zone_id, "data": {"bedroom": True}}),
+        ("remove_zone", {"zone_id": zone.zone_id}),
+    ):
+        response = await _call(client, command, entry_id=entry.entry_id, **fields)
+        assert response["error"]["message"] == "not_loaded", command
+    assert dict(entry.options) == before
+    assert len(entry.subentries) == 1
+
+    # The next ordinary setup fires nothing.
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not events

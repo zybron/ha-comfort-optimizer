@@ -261,9 +261,17 @@ async def ws_get(
         try:
             described.append(_describe(hass, entry, admin))
         except ValueError:
-            _LOGGER.warning("The settings of %s are invalid; not listed in full", entry.title)
+            _LOGGER.warning(
+                "The settings of %s are invalid; not listed in full", entry.title
+            )
+            # Such an entry has no home or zones: the frontend must handle an
+            # entry that is only {entry_id, title, error}.
             described.append(
-                {"entry_id": entry.entry_id, "title": entry.title, "error": "comfort_invalid"}
+                {
+                    "entry_id": entry.entry_id,
+                    "title": entry.title,
+                    "error": "comfort_invalid",
+                }
             )
     connection.send_result(msg["id"], {"entries": described})
 
@@ -273,13 +281,22 @@ def _live_error(err: ServiceValidationError) -> _Rejected:
     return _Rejected(err.translation_key or "comfort_invalid", "invalid", placeholders)
 
 
-def _mark_refresh(hass: HomeAssistant, entry_id: str) -> None:
-    """Note that the home's reload (from a structural change) must refresh dashboards."""
-    hass.data.setdefault(_PENDING_REFRESH, set()).add(entry_id)
+def _mark_refresh(hass: HomeAssistant, entry_id: str) -> bool:
+    """Note that the reload of a structural change must refresh dashboards.
+
+    Returns whether the home was already marked (by an earlier, still
+    pending change), for `_restore_refresh`.
+    """
+    pending = hass.data.setdefault(_PENDING_REFRESH, set())
+    was_marked = entry_id in pending
+    pending.add(entry_id)
+    return was_marked
 
 
-def _unmark_refresh(hass: HomeAssistant, entry_id: str) -> None:
-    hass.data.get(_PENDING_REFRESH, set()).discard(entry_id)
+def _restore_refresh(hass: HomeAssistant, entry_id: str, was_marked: bool) -> None:
+    """Undo this call's mark (its write changed nothing); keep an earlier one."""
+    if not was_marked:
+        hass.data.get(_PENDING_REFRESH, set()).discard(entry_id)
 
 
 @callback
@@ -347,10 +364,12 @@ async def _update_home(
     comfort = {k: v for k, v in values.items() if k in COMFORT_FIELDS}
     structural = {k: _clean_home_value(k, v) for k, v in values.items() if k in HOME_KEYS}
     unit = entry.data[CONF_UNIT]
+    # A home that is not loaded has no update listener to reload it, so a
+    # change could not refresh the dashboards either.
+    _require_loaded(entry)
 
     if not structural:
         # Everything is checked before the first write: no partial change.
-        _require_loaded(entry)
         _require_bool_flags(flags)
         try:
             if comfort:
@@ -391,9 +410,9 @@ async def _update_home(
         **comfort_from_input(comfort),
         **{k: bool(v) for k, v in flags.items()},
     }
-    _mark_refresh(hass, entry.entry_id)
+    was_marked = _mark_refresh(hass, entry.entry_id)
     if not hass.config_entries.async_update_entry(entry, options=options):
-        _unmark_refresh(hass, entry.entry_id)
+        _restore_refresh(hass, entry.entry_id, was_marked)
 
 
 def _split_zone(data: dict[str, Any]) -> tuple[dict, dict, dict]:
@@ -442,6 +461,7 @@ async def ws_add_zone(
     """Add a zone to the home."""
     try:
         entry = _entry(hass, msg["entry_id"])
+        _require_loaded(entry)
         structural, comfort, flags = _split_zone(msg["data"])
         zone = {
             **dict.fromkeys(ZONE_KEYS),
@@ -486,10 +506,10 @@ async def ws_update_zone(
     try:
         entry = _entry(hass, msg["entry_id"])
         subentry = _zone(entry, msg["zone_id"])
+        _require_loaded(entry)
         structural, comfort, flags = _split_zone(msg["data"])
         if not structural:
             # Everything is checked before the first write: no partial change.
-            _require_loaded(entry)
             _require_bool_flags(flags)
             try:
                 if comfort:
@@ -519,11 +539,11 @@ async def ws_update_zone(
     except (TypeError, ValueError, AttributeError):
         _bad_value(connection, msg["id"])
         return
-    _mark_refresh(hass, entry.entry_id)
+    was_marked = _mark_refresh(hass, entry.entry_id)
     if not hass.config_entries.async_update_subentry(
         entry, subentry, title=zone[CONF_NAME], data=zone
     ):
-        _unmark_refresh(hass, entry.entry_id)
+        _restore_refresh(hass, entry.entry_id, was_marked)
     connection.send_result(msg["id"])
 
 
@@ -543,6 +563,7 @@ async def ws_remove_zone(
     try:
         entry = _entry(hass, msg["entry_id"])
         _zone(entry, msg["zone_id"])
+        _require_loaded(entry)
     except _Rejected as err:
         _send_rejected(connection, msg["id"], err)
         return
