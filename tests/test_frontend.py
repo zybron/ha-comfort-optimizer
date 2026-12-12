@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.components.lovelace.const import LOVELACE_DATA
@@ -13,6 +16,7 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.comfort_optimizer.const import DOMAIN
 from custom_components.comfort_optimizer.frontend import JS_PATH, URL_BASE
+from custom_components.comfort_optimizer.frontend import _STORE_KEY as STORE_KEY
 from tests.test_coordinator import (
     AFTERNOON,
     HANDS_OFF,
@@ -22,7 +26,11 @@ from tests.test_coordinator import (
     zone_data,
 )
 
-VERSION = "0.1.4"
+VERSION = json.loads(
+    (Path(__file__).parent.parent / "custom_components/comfort_optimizer/manifest.json").read_text(
+        encoding="utf-8"
+    )
+)["version"]
 CURRENT_URL = f"{JS_PATH}?v={VERSION}"
 
 
@@ -157,9 +165,85 @@ async def test_resource_not_added_by_us_is_not_removed(
 
 
 async def test_setup_without_lovelace_still_works(
-    hass: HomeAssistant, world: World
+    hass: HomeAssistant,
+    world: World,
+    hass_client,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(logging.WARNING)
     entry = make_entry(hass, [zone_data()])
     coordinator = await setup(hass, entry)
     assert coordinator is not None
     assert DOMAIN in hass.config.components
+    assert "dashboard resource" not in caplog.text
+    assert "can't be registered" not in caplog.text
+
+    response = await (await hass_client()).get(f"{URL_BASE}/comfort-optimizer.js")
+    assert response.status == 200
+
+
+def _owned(hass_storage: dict[str, Any], resource_id: str) -> None:
+    hass_storage[STORE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORE_KEY,
+        "data": {"resource_id": resource_id},
+    }
+
+
+async def test_resource_created_before_restart_is_removed(
+    hass: HomeAssistant, world: World, hass_storage: dict[str, Any]
+) -> None:
+    """A fresh start that finds the ownership record still removes the resource."""
+    resources = await _lovelace(hass)
+    ours = await resources.async_create_item(
+        {"res_type": "module", "url": f"{JS_PATH}?v=0.0.1"}
+    )
+    _owned(hass_storage, ours["id"])
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    assert _urls(resources) == [CURRENT_URL]
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _urls(resources) == []
+    assert STORE_KEY not in hass_storage
+
+
+async def test_stale_ownership_record_is_harmless(
+    hass: HomeAssistant, world: World, hass_storage: dict[str, Any]
+) -> None:
+    resources = await _lovelace(hass)
+    other = await resources.async_create_item(
+        {"res_type": "module", "url": "/local/other.js"}
+    )
+    _owned(hass_storage, "gone")
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The stale id matched nothing, so setup created and recorded a new
+    # resource; that one is removed, the user's own stays.
+    assert _urls(resources) == ["/local/other.js"]
+    assert [item["id"] for item in resources.async_items()] == [other["id"]]
+    assert STORE_KEY not in hass_storage
+
+
+async def test_resource_undone_when_record_cannot_be_saved(
+    hass: HomeAssistant, world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    resources = await _lovelace(hass)
+    caplog.set_level(logging.WARNING)
+
+    broken = Mock()
+    broken.async_save = AsyncMock(side_effect=OSError("disk full"))
+    with patch("custom_components.comfort_optimizer.frontend._store", return_value=broken):
+        entry = make_entry(hass, [zone_data()])
+        coordinator = await setup(hass, entry)
+
+    assert coordinator is not None  # the home is set up regardless
+    assert _urls(resources) == []  # no orphaned resource
+    assert "Could not record the dashboard resource" in caplog.text

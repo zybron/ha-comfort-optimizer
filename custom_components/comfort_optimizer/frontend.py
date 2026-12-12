@@ -109,6 +109,10 @@ async def _async_register_resource(hass: HomeAssistant) -> None:
         return
 
     if existing:
+        # Deliberate (as Lock Code Manager does): a resource for our bundle's
+        # path is brought to the current version even if the user added it,
+        # because a stale version would load an old strategy against a newer
+        # backend. It is only ever removed if we created it (see the store).
         item = existing[0]
         if item[CONF_URL] != url:
             await resources.async_update_item(item[CONF_ID], {CONF_URL: url})
@@ -118,7 +122,16 @@ async def _async_register_resource(hass: HomeAssistant) -> None:
     created = await resources.async_create_item(
         {CONF_RESOURCE_TYPE_WS: "module", CONF_URL: url}
     )
-    await _store(hass).async_save({_RESOURCE_ID: created[CONF_ID]})
+    try:
+        await _store(hass).async_save({_RESOURCE_ID: created[CONF_ID]})
+    except Exception:  # noqa: BLE001
+        # Without the record the resource could never be removed: undo it.
+        _LOGGER.warning(
+            "Could not record the dashboard resource; not registering it",
+            exc_info=True,
+        )
+        await resources.async_delete_item(created[CONF_ID])
+        return
     _LOGGER.debug("Registered the dashboard resource %s", url)
 
 

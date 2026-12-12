@@ -9,7 +9,7 @@
     "watch": "rollup -c --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check-bundle": "npm run build && git diff --exit-code custom_components/comfort_optimizer/www/"
+    "check-bundle": "npm run build && node tools/check-bundle.mjs"
   },
   "dependencies": {
     "lit": "^3.3.3"
