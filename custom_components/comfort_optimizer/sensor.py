@@ -1,7 +1,8 @@
 """Sensors of the home (cost and minutes outside) and of each zone.
 
 Zone sensors: the status (with the plan as an attribute, not recorded), the
-target band, the plan's reason, the model error and the minutes outside.
+target band, the plan's reason, the model error, the cost today and the minutes
+outside.
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ async def async_setup_entry(
                 TargetSensor(coordinator, zone_id, "high"),
                 ReasonSensor(coordinator, zone_id),
                 ModelErrorSensor(coordinator, zone_id),
+                ZoneCostTodaySensor(coordinator, zone_id),
                 MinutesOutsideSensor(coordinator, "today", zone_id),
                 MinutesOutsideSensor(coordinator, "month", zone_id),
             ],
@@ -92,6 +94,30 @@ class CostTodaySensor(ComfortEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"price_fallback": self.coordinator.price_fallback}
+
+
+class ZoneCostTodaySensor(ComfortEntity, SensorEntity):
+    """One zone's estimated HVAC and dehumidifier cost today (resets at local midnight)."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: HomeCoordinator, zone_id: str) -> None:
+        super().__init__(coordinator, "cost_today", zone_id)
+        self._cost_zone_id = zone_id
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self.hass.config.currency
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.monitor.zone_cost_today(self._cost_zone_id)
+
+    @property
+    def last_reset(self) -> datetime:
+        return dt_util.start_of_local_day()
 
 
 class MinutesOutsideSensor(ComfortEntity, SensorEntity):

@@ -90,6 +90,7 @@ ZONE_ENTITIES = {
     "sensor.whole_house_target_high": "target_high",
     "sensor.whole_house_reason": "reason",
     "sensor.whole_house_model_error": "model_error",
+    "sensor.whole_house_cost_today": "cost_today",
     "sensor.whole_house_minutes_outside_today": "minutes_outside_today",
     "sensor.whole_house_minutes_outside_month": "minutes_outside_month",
     "button.whole_house_resume": "resume",
@@ -400,6 +401,27 @@ async def test_reset_learning_button(
 
 
 # --- the home entities ---
+
+
+async def test_zone_cost_sensor_state(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
+) -> None:
+    world.climate(current_temperature=80)
+    _, coordinator = await setup_home(hass, hass_storage, stored={"shadow": False})
+    zone = next(iter(coordinator.zones.values()))
+    coordinator.monitor.add_cost(2.0, 0.25, zone.zone_id, dehum_kwh=1.0)
+    coordinator.async_update_listeners()
+
+    state = state_of(hass, "sensor.whole_house_cost_today")
+    assert float(state.state) == pytest.approx(
+        coordinator.monitor.zone_cost_today(zone.zone_id)
+    )
+    assert float(state.state) >= 0.75
+    assert state.attributes["device_class"] == SensorDeviceClass.MONETARY
+    assert state.attributes["unit_of_measurement"] == hass.config.currency
+    assert state.attributes["state_class"] == SensorStateClass.TOTAL
+    assert state.attributes["last_reset"] == dt_util.start_of_local_day().isoformat()
+    assert coordinator.cost_today >= float(state.state)
 
 
 async def test_cost_and_minutes_sensors(

@@ -201,7 +201,8 @@ class HomeInputs:
     `home_open` is True while the window machine says the house is open or a
     home window sensor is on. `t_out_now` is None without any outdoor
     temperature. `price_at` gives the price in force at a time; `add_cost`
-    takes a step's start, its kWh and its price.
+    takes a zone's step start, its HVAC kWh, its price, the zone id and its
+    dehumidifier kWh.
     """
 
     now: datetime
@@ -214,7 +215,7 @@ class HomeInputs:
     control: bool
     home_open: bool
     price_at: Callable[[datetime], float]
-    add_cost: Callable[[datetime, float, float], None]
+    add_cost: Callable[[datetime, float, float, str, float], None]
 
 
 class ZoneRuntime:
@@ -892,8 +893,13 @@ class ZoneRuntime:
         if not new:
             return
         for sample in new:
-            kwh = sample.e_cool + sample.e_heat + sample.e_dehum
-            home.add_cost(sample.t, kwh, home.price_at(sample.t))
+            home.add_cost(
+                sample.t,
+                sample.e_cool + sample.e_heat,
+                home.price_at(sample.t),
+                self.zone_id,
+                sample.e_dehum,
+            )
         cutoff = home.now - SAMPLE_RETENTION
         self.samples = [s for s in self.samples if s.t >= cutoff]
         self._merge_samples(new)

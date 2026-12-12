@@ -197,6 +197,14 @@ def _minutes(value: Any) -> float | None:
     return number if number is not None and number >= 0 else None
 
 
+def _load_costs(raw: Any) -> dict[str, float]:
+    """The per-zone costs saved by `to_dict`; none (an older store) or bad entries: zeros."""
+    if not isinstance(raw, dict):
+        return {}
+    costs = {zone_id: finite_float(value) for zone_id, value in raw.items()}
+    return {z: c for z, c in costs.items() if isinstance(z, str) and c is not None}
+
+
 class ComfortMonitor:
     """Minutes outside the comfort limits per zone and in total, the alert, cost today."""
 
@@ -204,6 +212,9 @@ class ComfortMonitor:
         self._day = dt_util.now().date() if day is None else day
         self._zones: dict[str, _ZoneCount] = {}
         self._cost = 0.0
+        # Today's cost per zone, the HVAC and the dehumidifier apart.
+        self._zone_hvac_cost: dict[str, float] = {}
+        self._zone_dehum_cost: dict[str, float] = {}
 
     def _roll(self, now: datetime) -> None:
         """Reset today's counters at the local date change, the month's at the month change."""
@@ -213,6 +224,8 @@ class ComfortMonitor:
         new_month = (today.year, today.month) != (self._day.year, self._day.month)
         self._day = today
         self._cost = 0.0
+        self._zone_hvac_cost.clear()
+        self._zone_dehum_cost.clear()
         for count in self._zones.values():
             count.today = 0.0
             if new_month:
@@ -270,15 +283,37 @@ class ComfortMonitor:
             if c is not None
         )
 
-    def add_cost(self, kwh: float, price: float) -> None:
-        """Add `kwh` at `price` to today's cost (a negative price is a credit).
+    def add_cost(
+        self, kwh: float, price: float, zone_id: str | None = None, dehum_kwh: float = 0.0
+    ) -> None:
+        """Add `kwh` (HVAC) and `dehum_kwh` at `price` to today's cost.
 
-        A non-finite cost is ignored.
+        A negative price is a credit. With a `zone_id` the two costs also go
+        to that zone's own totals, apart. A non-finite cost is ignored.
         """
         self._roll(dt_util.utcnow())
-        cost = kwh * price
-        if math.isfinite(cost):
-            self._cost += cost
+        hvac, dehum = kwh * price, dehum_kwh * price
+        cost = hvac + dehum
+        if not math.isfinite(cost):
+            return
+        self._cost += cost
+        if zone_id is not None:
+            self._zone_hvac_cost[zone_id] = self._zone_hvac_cost.get(zone_id, 0.0) + hvac
+            self._zone_dehum_cost[zone_id] = self._zone_dehum_cost.get(zone_id, 0.0) + dehum
+
+    def zone_hvac_cost_today(self, zone_id: str) -> float:
+        """The zone's HVAC cost so far today."""
+        self._roll(dt_util.utcnow())
+        return self._zone_hvac_cost.get(zone_id, 0.0)
+
+    def zone_dehum_cost_today(self, zone_id: str) -> float:
+        """The zone's dehumidifier cost so far today."""
+        self._roll(dt_util.utcnow())
+        return self._zone_dehum_cost.get(zone_id, 0.0)
+
+    def zone_cost_today(self, zone_id: str) -> float:
+        """The zone's HVAC and dehumidifier cost so far today."""
+        return self.zone_hvac_cost_today(zone_id) + self.zone_dehum_cost_today(zone_id)
 
     @property
     def cost_today(self) -> float:
@@ -290,6 +325,9 @@ class ComfortMonitor:
         """Forget the zones not in `zone_ids` (removed zones)."""
         for zone_id in set(self._zones) - set(zone_ids):
             del self._zones[zone_id]
+        for costs in (self._zone_hvac_cost, self._zone_dehum_cost):
+            for zone_id in set(costs) - set(zone_ids):
+                del costs[zone_id]
 
     # --- persistence ---
 
@@ -298,6 +336,8 @@ class ComfortMonitor:
         return {
             "date": self._day.isoformat(),
             "cost_today": self._cost,
+            "zone_hvac_cost": dict(self._zone_hvac_cost),
+            "zone_dehum_cost": dict(self._zone_dehum_cost),
             "zones": {zone_id: c.to_dict() for zone_id, c in self._zones.items()},
         }
 
@@ -319,6 +359,8 @@ class ComfortMonitor:
             return None
         monitor = cls(day)
         monitor._cost = cost
+        monitor._zone_hvac_cost = _load_costs(data.get("zone_hvac_cost"))
+        monitor._zone_dehum_cost = _load_costs(data.get("zone_dehum_cost"))
         for zone_id, raw in zones.items():
             count = _ZoneCount.from_dict(raw)
             if not isinstance(zone_id, str) or count is None:

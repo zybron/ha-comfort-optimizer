@@ -184,6 +184,71 @@ async def test_reload_keeps_todays_minutes(
     assert coordinator.monitor.minutes(None, "month") == 45
 
 
+async def test_zone_costs_sum_to_total(hass: HomeAssistant) -> None:
+    monitor = ComfortMonitor()
+    monitor.add_cost(2.0, 0.25, "a", dehum_kwh=1.0)
+    monitor.add_cost(1.0, 0.5, "b")
+    monitor.add_cost(float("nan"), 0.5, "b")
+    monitor.add_cost(1.0, 0.1)  # no zone: the total only
+
+    assert monitor.zone_hvac_cost_today("a") == pytest.approx(0.5)
+    assert monitor.zone_dehum_cost_today("a") == pytest.approx(0.25)
+    assert monitor.zone_cost_today("a") == pytest.approx(0.75)
+    assert monitor.zone_cost_today("b") == pytest.approx(0.5)
+    assert monitor.zone_dehum_cost_today("b") == 0
+    assert monitor.zone_cost_today("unknown") == 0
+    assert monitor.cost_today == pytest.approx(0.75 + 0.5 + 0.1)
+
+    restored = ComfortMonitor.from_dict(monitor.to_dict())
+    assert restored is not None
+    assert restored.zone_cost_today("a") == pytest.approx(0.75)
+    assert restored.zone_dehum_cost_today("a") == pytest.approx(0.25)
+    assert restored.to_dict() == monitor.to_dict()
+
+    monitor.retain(["a"])  # a removed zone leaves no entry behind
+    assert monitor.zone_cost_today("b") == 0
+    assert "b" not in monitor.to_dict()["zone_hvac_cost"]
+
+
+async def test_zone_cost_rolls_at_midnight(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(datetime(2026, 7, 15, 23, 50, tzinfo=TZ))
+    monitor = ComfortMonitor()
+    monitor.add_cost(1.0, 0.2, "a", dehum_kwh=1.0)
+    assert monitor.zone_cost_today("a") == pytest.approx(0.4)
+
+    freezer.tick(timedelta(minutes=10))  # 00:00
+    assert monitor.zone_cost_today("a") == 0
+    assert monitor.zone_hvac_cost_today("a") == 0
+    assert monitor.zone_dehum_cost_today("a") == 0
+    assert monitor.cost_today == 0
+    monitor.add_cost(1.0, 0.1, "a")
+    assert monitor.zone_cost_today("a") == pytest.approx(0.1)
+
+
+async def test_old_store_without_zone_costs_loads(hass: HomeAssistant) -> None:
+    monitor = ComfortMonitor.from_dict(
+        {"date": dt_util.now().date().isoformat(), "cost_today": 1.5, "zones": {}}
+    )
+    assert monitor is not None
+    assert monitor.cost_today == pytest.approx(1.5)
+    assert monitor.zone_cost_today("a") == 0
+
+    garbled = ComfortMonitor.from_dict(
+        {
+            "date": dt_util.now().date().isoformat(),
+            "cost_today": 1.5,
+            "zones": {},
+            "zone_hvac_cost": {"a": "lots", "b": 0.5, 3: 1.0},
+            "zone_dehum_cost": [],
+        }
+    )
+    assert garbled is not None
+    assert garbled.zone_cost_today("a") == 0
+    assert garbled.zone_cost_today("b") == pytest.approx(0.5)
+
+
 async def test_cost_accumulates_and_resets_at_midnight(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

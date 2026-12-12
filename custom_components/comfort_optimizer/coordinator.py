@@ -741,10 +741,15 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
             return 0.0
         return price_series(self._cost_points, dt_util.as_local(when), 1)[0][0]
 
-    def _add_cost(self, when: datetime, kwh: float, price: float) -> None:
-        """Add the cost of a step that began at `when`, if it began today."""
+    def _add_cost(
+        self, when: datetime, kwh: float, price: float, zone_id: str, dehum_kwh: float
+    ) -> None:
+        """Add the cost of a zone's step that began at `when`, if it began today.
+
+        `kwh` is the HVAC energy, `dehum_kwh` the dehumidifier's.
+        """
         if dt_util.as_local(when).date() == dt_util.now().date():
-            self.monitor.add_cost(kwh, price)
+            self.monitor.add_cost(kwh, price, zone_id, dehum_kwh)
 
     def _update_price_issue(self, available: bool) -> None:
         """Raise the price issue while no price can be read; remove it after.
