@@ -461,7 +461,7 @@ def test_fall_back_hour_weights_are_elapsed_time():
     # plus 80 for hour 2: hour 1 holds one hour of each, hour 2 one of 80.
     start = datetime(2026, 11, 1, 1, 0, tzinfo=NY)
     second_one = datetime(2026, 11, 1, 1, 0, fold=1, tzinfo=NY)
-    end = datetime(2026, 11, 1, 2, 0, tzinfo=NY)  # 02:00 EST, three elapsed hours
+    end = datetime(2026, 11, 1, 2, 0, tzinfo=NY)  # 02:00 EST, two elapsed hours
     points = [_cool(start, 70.0), _cool(second_one, 80.0), _cool(end, 90.0)]
     s = derive_schedule(points, LIMITS, start, end, NY)
     # Elapsed: 70 for 1 h, 80 for 1 h (both in local hour 1), nothing in hour 2.
