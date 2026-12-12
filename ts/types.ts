@@ -49,7 +49,37 @@ export interface ComfortOptimizerStrategyConfig {
     type?: string;
 }
 
+export interface EntityState {
+    state: string;
+    attributes: Record<string, unknown>;
+}
+
 export interface HomeAssistant {
     user?: { is_admin?: boolean };
+    states?: Record<string, EntityState | undefined>;
     callWS<T>(msg: Record<string, unknown>): Promise<T>;
+    callService?(
+        domain: string,
+        service: string,
+        data?: Record<string, unknown>
+    ): Promise<unknown>;
+}
+
+/**
+ * Events the cards fire (bubbling, composed) for the edit sheets of Task 11:
+ * the pencil (and the Sleep / Away cells, with `section` "comfort") of a home
+ * card (`zone_id` null) or a zone card, and the add-zone tile.
+ */
+export const EVENT_EDIT = 'comfort-optimizer-edit';
+export const EVENT_ADD_ZONE = 'comfort-optimizer-add-zone';
+
+export interface EditEventDetail {
+    entry_id: string;
+    zone_id: string | null;
+    /** The part of the sheet to scroll to. */
+    section?: 'comfort';
+}
+
+export interface AddZoneEventDetail {
+    entry_id: string;
 }

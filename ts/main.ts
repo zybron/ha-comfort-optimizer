@@ -1,4 +1,4 @@
-import { CARDS } from './cards';
+import { CARDS } from './cards/index';
 import { ComfortOptimizerDashboardStrategy } from './strategy';
 
 declare global {
