@@ -586,13 +586,14 @@ class ZoneRuntime:
         """
         if not self.shadow and shadow:
             await self._shadow_release(self)
-        if self.shadow and not shadow:
+        leaving = self.shadow and not shadow
+        if leaving:
             self.mark_urgent()
             self.left_shadow_at = dt_util.utcnow()
         self.shadow = shadow
         self._shadow_logged = None
         await self.async_save_state()
-        if not shadow and self.baseline is None and self.left_shadow_at is not None:
+        if leaving and self.baseline is None and self.left_shadow_at is not None:
             self._start_baseline_task(self.left_shadow_at)
         await self._request_refresh()
 
@@ -607,7 +608,7 @@ class ZoneRuntime:
     async def _async_first_baseline(self, end: datetime) -> None:
         """The background learn of a zone's first baseline; never raises."""
         try:
-            if self.baseline is None and await self._async_learn_baseline(end):
+            if await self._async_learn_baseline(end, only_if_missing=True):
                 await self.async_save_state()
                 await self._request_refresh()
         except asyncio.CancelledError:
@@ -635,19 +636,23 @@ class ZoneRuntime:
             await self.async_save_state()
             await self._request_refresh()
 
-    async def _async_learn_baseline(self, end: datetime) -> bool:
+    async def _async_learn_baseline(self, end: datetime, *, only_if_missing: bool = False) -> bool:
         """Derive the baseline schedules from the 28 days before `end`; True if kept.
 
         Never raises: a failure is logged and leaves the baseline as it was.
+        With `only_if_missing` nothing is read or replaced when a baseline
+        exists by the time this holds the lock (a re-learn got there first).
         """
         start, end = window_before(end)
         try:
             async with self._baseline_lock:
+                if only_if_missing and self.baseline is not None:
+                    return False
                 derived = await async_derive_baselines(
                     self._hass, self._home_cfg, self.cfg, self.settings, start, end
                 )
-        except Exception:  # noqa: BLE001 - the baseline never breaks the zone
-            _LOGGER.exception("Zone %s: could not learn the baseline", self.name)
+        except Exception as err:  # noqa: BLE001 - the baseline never breaks the zone
+            _LOGGER.warning("Zone %s: could not learn the baseline: %s", self.name, err)
             return False
         if derived is None:
             return False

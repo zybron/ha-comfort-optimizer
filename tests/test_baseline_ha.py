@@ -20,9 +20,9 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 
 from custom_components.comfort_optimizer import zone as zone_module
 from custom_components.comfort_optimizer.baseline import (
-    _setpoint,
     BASELINE_DAYS,
     Baselines,
+    _setpoint,
     async_derive_baselines,
 )
 from custom_components.comfort_optimizer.const import (
@@ -40,8 +40,8 @@ from custom_components.comfort_optimizer.core.baseline import (
 from custom_components.comfort_optimizer.core.types import ComfortSettings, HumidityParams
 from custom_components.comfort_optimizer.core.validation import UNIT_F
 from custom_components.comfort_optimizer.monitor import ComfortMonitor
-from custom_components.comfort_optimizer.zone import ZoneStatus
 from custom_components.comfort_optimizer.store import _encode_humidity
+from custom_components.comfort_optimizer.zone import ZoneStatus
 from tests.test_coordinator import (
     AFTERNOON,
     CLIMATE,
@@ -886,3 +886,44 @@ def test_monitor_baseline_cost_round_trip_and_old_data() -> None:
     assert restored.zone_baseline_cost_today("gone") == 0.0
     assert "gone" not in restored.to_dict()["zone_baseline_cost"]
     assert "gone" not in restored.to_dict()["zone_matched_cost"]
+
+
+async def test_a_repeated_turn_off_starts_no_baseline_task(
+    hass: HomeAssistant, world: World, hass_storage: dict
+) -> None:
+    # Already off, no baseline yet (the first learn failed): only a real
+    # shadow-to-off transition learns, not a no-op turn-off.
+    _, coordinator = await setup_main(
+        hass, hass_storage, shadow=False, left_shadow_at="2026-07-10T12:00:00+00:00"
+    )
+    zone = zone_named(coordinator)
+    derive = derived()
+
+    with patch.object(zone_module, "async_derive_baselines", derive):
+        await zone.async_set_shadow(False)
+        await settle_baseline(hass)
+
+    assert zone._baseline_task is None
+    assert derive.await_count == 0
+    assert zone.baseline is None
+
+
+async def test_the_first_learn_does_not_overwrite_a_relearn_that_finished_first(
+    hass: HomeAssistant, world: World, hass_storage: dict
+) -> None:
+    _, coordinator = await setup_main(hass, hass_storage, shadow=True)
+    zone = zone_named(coordinator)
+    derive = derived(cool=72.0)
+
+    with patch.object(zone_module, "async_derive_baselines", derive):
+        async with zone._baseline_lock:
+            relearn = asyncio.create_task(zone.async_relearn_baseline())
+            await yield_to_loop()
+            await zone.async_set_shadow(False)  # its first learn queues behind the re-learn
+            await yield_to_loop()
+        await relearn
+        await settle_baseline(hass)
+
+    assert derive.await_count == 1  # the first learn found a baseline and read nothing
+    assert zone.baseline is not None
+    assert set(zone.baseline.cool.values()) == {72.0}
