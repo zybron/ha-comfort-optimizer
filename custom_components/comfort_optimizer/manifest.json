@@ -1,10 +1,10 @@
 {
   "domain": "comfort_optimizer",
   "name": "Comfort Optimizer",
-  "after_dependencies": ["logbook", "recorder"],
+  "after_dependencies": ["frontend", "logbook", "lovelace", "recorder"],
   "codeowners": ["@zybron"],
   "config_flow": true,
-  "dependencies": ["websocket_api"],
+  "dependencies": ["http", "websocket_api"],
   "documentation": "https://github.com/zybron/ha-comfort-optimizer",
   "integration_type": "hub",
   "iot_class": "calculated",

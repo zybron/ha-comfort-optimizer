@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "experimentalDecorators": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "es2022",
+    "types": [],
+    "useDefineForClassFields": false,
+    "lib": ["es2022", "dom", "dom.iterable"]
+  },
+  "include": ["ts/**/*", "vitest.config.ts"]
+}

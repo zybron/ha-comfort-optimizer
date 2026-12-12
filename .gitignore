@@ -18,3 +18,4 @@ venv/
 .idea/
 .vscode/
 tools/test.local.env
+node_modules/

@@ -7,8 +7,14 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 
+from .const import DOMAIN
 from .coordinator import HomeCoordinator
 from .entity import async_register_home_device
+from .frontend import (
+    async_register_resource,
+    async_register_static_path,
+    async_unregister_resource,
+)
 from .notices import EVENT_NOTIFICATION_ACTION, HomeNotifier, action_listener
 from .store import async_remove_home_stores
 from .websocket import async_fire_pending_refresh, async_register_websocket_commands
@@ -26,8 +32,12 @@ type ComfortConfigEntry = ConfigEntry[HomeCoordinator]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the websocket commands (once; the homes are set up per entry)."""
+    """Register the websocket commands and the dashboard files (once).
+
+    The homes are set up per entry.
+    """
     async_register_websocket_commands(hass)
+    await async_register_static_path(hass)
     return True
 
 
@@ -37,6 +47,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> b
     The stores are loaded here; the first cycle, and seeding zones with under
     2 days of samples, wait until Home Assistant has started.
     """
+    await async_register_resource(hass)
     coordinator = HomeCoordinator(hass, entry)
     coordinator.notifier = HomeNotifier(hass, entry, coordinator)
     await coordinator.async_setup()
@@ -78,5 +89,15 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ComfortConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> None:
-    """Delete the stored data of the home and all its zones."""
+    """Delete the stored data of the home and all its zones.
+
+    With the last home gone, the dashboard bundle is no longer needed.
+    """
     await async_remove_home_stores(hass, entry.entry_id, list(entry.subentries))
+    others = [
+        other
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.entry_id != entry.entry_id
+    ]
+    if not others:
+        await async_unregister_resource(hass)

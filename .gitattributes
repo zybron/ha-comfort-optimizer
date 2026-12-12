@@ -1,3 +1,5 @@
 * text=auto
 *.sh text eol=lf
 Dockerfile.test text eol=lf
+custom_components/comfort_optimizer/www/*.js text eol=lf
+package-lock.json text eol=lf
