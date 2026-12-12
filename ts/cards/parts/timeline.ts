@@ -11,6 +11,8 @@ export interface PlanRow {
 const W = 330;
 const H = 60;
 const PAD = 4;
+/** Horizontal inset so that the dot and the line ends are not clipped. */
+const PAD_X = 6;
 
 function finite(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value);
@@ -60,14 +62,20 @@ function horizonHours(rows: PlanRow[]): number {
     return stepHours > 0 ? stepHours * rows.length : 0;
 }
 
+/** "Next 36 hours" from the plan's real length (36 hours when there is none). */
+export function timelineTitle(rows: PlanRow[]): string {
+    const hours = rows.length === 0 ? 36 : Math.round(horizonHours(rows));
+    return `Next ${hours > 0 ? hours : 36} hours`;
+}
+
 /** The "Next 36 hours" chart: band, predicted line, expensive steps, now. */
 export function renderTimeline(rows: PlanRow[]) {
     if (rows.length === 0) {
         return html`<div class="muted empty">No plan yet</div>`;
     }
     const n = rows.length;
-    const xOf = (index: number) => (n === 1 ? 0 : (index / (n - 1)) * W);
-    const stepWidth = n === 1 ? W : W / (n - 1);
+    const xOf = (index: number) => (n === 1 ? PAD_X : PAD_X + (index / (n - 1)) * (W - 2 * PAD_X));
+    const stepWidth = n === 1 ? W : (W - 2 * PAD_X) / (n - 1);
 
     const values = rows.flatMap((r) => [r.low, r.high, r.t_pred]).filter(finite);
     const lo = values.length ? Math.min(...values) : 0;
@@ -121,7 +129,7 @@ export function renderTimeline(rows: PlanRow[]) {
             ${shades}${bands}
             ${line ? svg`<path class="line" d=${line.trim()}></path>` : ''}
             ${finite(nowRow.t_pred)
-                ? svg`<circle class="now" cx="0" cy=${fmt(yOf(nowRow.t_pred))} r="3"></circle>`
+                ? svg`<circle class="now" cx=${fmt(xOf(0))} cy=${fmt(yOf(nowRow.t_pred))} r="3"></circle>`
                 : ''}
         </svg>
         <div class="scale">

@@ -142,4 +142,94 @@ describe('zone card', () => {
         await settle(el);
         expect(text(el)).toContain('reloading');
     });
+
+    const alerts = (el: Element) =>
+        [...el.shadowRoot!.querySelectorAll('button[role=switch]')].find(
+            (b) => b.getAttribute('aria-label') === 'Comfort alerts'
+        ) as HTMLButtonElement | undefined;
+
+    it('comfort alerts switch toggles the zone switch', async () => {
+        const { hass, callService } = stubHass([home()]);
+        const el = await mount<ZoneCard>(ZoneCard, TAG, config, hass);
+        expect(alerts(el)!.getAttribute('aria-checked')).toBe('false');
+        alerts(el)!.click();
+        expect(callService).toHaveBeenCalledWith('switch', 'turn_on', {
+            entity_id: 'switch.main_comfort_alerts'
+        });
+        await settle(el);
+        const states = baseStates();
+        states['switch.main_comfort_alerts'] = { state: 'on', attributes: {} };
+        el.hass = { ...hass, states };
+        await settle(el);
+        expect(alerts(el)!.getAttribute('aria-checked')).toBe('true');
+        alerts(el)!.click();
+        expect(callService).toHaveBeenLastCalledWith('switch', 'turn_off', {
+            entity_id: 'switch.main_comfort_alerts'
+        });
+    });
+
+    it('comfort alerts switch is disabled for non-admins and omitted without its entity', async () => {
+        const { hass, callService } = stubHass([home()], baseStates(), false);
+        const el = await mount<ZoneCard>(ZoneCard, TAG, config, hass);
+        expect(alerts(el)!.disabled).toBe(true);
+        alerts(el)!.click();
+        expect(callService).not.toHaveBeenCalled();
+
+        const h = home();
+        delete h.zones[0].entities.comfort_alerts;
+        const el2 = await mount<ZoneCard>(ZoneCard, TAG, config, stubHass([h]).hass);
+        expect(alerts(el2)).toBeUndefined();
+        expect(text(el2)).not.toMatch(/undefined|NaN/);
+    });
+
+    it('the overflow menu closes on Escape and returns focus to its trigger', async () => {
+        const { hass } = stubHass([home()]);
+        const el = await mount<ZoneCard>(ZoneCard, TAG, config, hass);
+        buttons(el, 'More actions')[0].click();
+        await settle(el);
+        expect(el.shadowRoot!.querySelector('[role=menu]')).not.toBeNull();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await settle(el);
+        expect(el.shadowRoot!.querySelector('[role=menu]')).toBeNull();
+        expect(el.shadowRoot!.activeElement).toBe(buttons(el, 'More actions')[0]);
+    });
+
+    it('the overflow menu closes on a click outside the card but not inside', async () => {
+        const { hass } = stubHass([home()]);
+        const el = await mount<ZoneCard>(ZoneCard, TAG, config, hass);
+        buttons(el, 'More actions')[0].click();
+        await settle(el);
+        el.shadowRoot!.querySelector<HTMLElement>('.big')!.click();
+        await settle(el);
+        expect(el.shadowRoot!.querySelector('[role=menu]')).not.toBeNull();
+        document.body.click();
+        await settle(el);
+        expect(el.shadowRoot!.querySelector('[role=menu]')).toBeNull();
+    });
+
+    it('arrow keys move between the menu items', async () => {
+        const { hass } = stubHass([home()]);
+        const el = await mount<ZoneCard>(ZoneCard, TAG, config, hass);
+        buttons(el, 'More actions')[0].click();
+        await settle(el);
+        const items = [...el.shadowRoot!.querySelectorAll<HTMLElement>('[role=menuitem]')];
+        expect(el.shadowRoot!.activeElement).toBe(items[0]);
+        items[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        expect(el.shadowRoot!.activeElement).toBe(items[1]);
+        items[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        expect(el.shadowRoot!.activeElement).toBe(items[0]);
+    });
+
+    it('the timeline title follows the plan length', async () => {
+        const rows = Array.from({ length: 48 }, (_, i) => ({
+            t: new Date(Date.UTC(2026, 11, 12, 0, i * 15)).toISOString(),
+            low: 70, high: 78, t_pred: 74, price: 1
+        }));
+        const states = baseStates();
+        states['sensor.main_status'] = { state: 'active', attributes: { plan: rows } };
+        const el = await mount<ZoneCard>(ZoneCard, TAG, config, stubHass([home()], states).hass);
+        expect(text(el)).toContain('Next 12 hours');
+        const dot = el.shadowRoot!.querySelector('circle.now')!;
+        expect(Number(dot.getAttribute('cx'))).toBeGreaterThanOrEqual(3);
+    });
 });

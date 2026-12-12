@@ -3,16 +3,81 @@ import { html, nothing } from 'lit';
 import { EVENT_EDIT, EditEventDetail, HomeInfo, ZoneInfo } from '../types';
 import { ComfortCard } from './base-card';
 import {
-    DEG, MISSING, isOn, meanNumber, meanTemperature, moneyText, outsideTemperature,
+    DEG, MISSING, entityState, isOn, meanNumber, meanTemperature, moneyText, outsideTemperature,
     stateNumber, stateText, temperatureText, trimNumber
 } from './format';
 import { renderComfortBand } from './parts/comfort-band';
 import { overflowIcon, pencilIcon } from './parts/icons';
-import { planRows, renderTimeline } from './parts/timeline';
+import { planRows, renderTimeline, timelineTitle } from './parts/timeline';
 import { renderValueGrid } from './parts/value-grid';
 
 /** The zone card ("Stacked" style). */
 export class ZoneCard extends ComfortCard {
+    connectedCallback(): void {
+        super.connectedCallback();
+        document.addEventListener('click', this._onOutsideClick);
+        document.addEventListener('keydown', this._onKeydown);
+    }
+
+    disconnectedCallback(): void {
+        super.disconnectedCallback();
+        document.removeEventListener('click', this._onOutsideClick);
+        document.removeEventListener('keydown', this._onKeydown);
+    }
+
+    private _onOutsideClick = (event: Event): void => {
+        if (this._menu && !event.composedPath().includes(this)) {
+            this._closeMenu(false);
+        }
+    };
+
+    private _onKeydown = (event: KeyboardEvent): void => {
+        if (this._menu && event.key === 'Escape') {
+            this._closeMenu(true);
+        }
+    };
+
+    private _trigger(): HTMLElement | null {
+        return this.shadowRoot?.querySelector('[aria-label="More actions"]') ?? null;
+    }
+
+    private _closeMenu(refocus: boolean): void {
+        this._menu = false;
+        if (refocus) {
+            void this.updateComplete.then(() => this._trigger()?.focus());
+        }
+    }
+
+    private _items(): HTMLElement[] {
+        return [...(this.shadowRoot?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
+    }
+
+    private _toggleMenu(): void {
+        this._menu = !this._menu;
+        if (this._menu) {
+            void this.updateComplete.then(() => this._items()[0]?.focus());
+        }
+    }
+
+    private _onMenuKey(event: KeyboardEvent): void {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
+            return;
+        }
+        event.preventDefault();
+        const items = this._items();
+        const at = items.indexOf(event.target as HTMLElement);
+        const next = event.key === 'ArrowDown' ? at + 1 : at - 1;
+        items[(next + items.length) % items.length]?.focus();
+    }
+
+    private _onMenuFocusOut(event: FocusEvent): void {
+        const to = event.relatedTarget as Node | null;
+        // A null target is a click on nothing, which the outside click handles.
+        if (to !== null && !this.shadowRoot?.querySelector('.menu')?.contains(to) && to !== this._trigger()) {
+            this._menu = false;
+        }
+    }
+
     private _zone(entry: HomeInfo): ZoneInfo | undefined {
         return entry.zones.find((z) => z.zone_id === this._config?.zone_id);
     }
@@ -41,7 +106,7 @@ export class ZoneCard extends ComfortCard {
         const scaleMin = stateNumber(hass, e.unocc_min_temp) ?? (low === undefined ? undefined : low - 4);
         const scaleMax = stateNumber(hass, e.unocc_max_temp) ?? (high === undefined ? undefined : high + 4);
         const reason = stateText(hass, e.reason);
-        const rows = planRows(hass.states?.[e.status ?? '']?.attributes.plan);
+        const rows = planRows(entityState(hass, e.status)?.attributes.plan);
         const menu = [
             { id: e.reset_overrides, text: 'Reset to home values' },
             { id: e.relearn_baseline, text: 'Re-learn baseline' }
@@ -64,14 +129,14 @@ export class ZoneCard extends ComfortCard {
                     ${this.admin && menu.length > 0
                         ? html`<button type="button" class="ib" aria-label="More actions"
                                 aria-haspopup="menu" aria-expanded=${this._menu ? 'true' : 'false'}
-                                @click=${() => (this._menu = !this._menu)}>${overflowIcon}</button>`
+                                @click=${() => this._toggleMenu()}>${overflowIcon}</button>`
                         : nothing}
                 </div>
                 ${this._menu && this.admin
-                    ? html`<div class="menu" role="menu">
+                    ? html`<div class="menu" role="menu" @keydown=${(ev: KeyboardEvent) => this._onMenuKey(ev)} @focusout=${(ev: FocusEvent) => this._onMenuFocusOut(ev)}>
                           ${menu.map((item) => html`<button type="button" role="menuitem"
                               ?disabled=${this._pending.has(item.id!)}
-                              @click=${() => this.press(item.id!)}>${item.text}</button>`)}
+                              @click=${() => { this.press(item.id!); this._closeMenu(true); }}>${item.text}</button>`)}
                       </div>`
                     : nothing}
                 <div class="hrow" style="margin-top:12px; align-items:flex-end;">
@@ -84,10 +149,13 @@ export class ZoneCard extends ComfortCard {
                 </div>
                 ${renderComfortBand({ indoor, low, high, scaleMin, scaleMax })}
                 ${reason ? html`<div class="reason">${reason}</div>` : nothing}
-                <div class="sect">Next 36 hours</div>
+                <div class="sect">${timelineTitle(rows)}</div>
                 ${renderTimeline(rows)}
                 <div class="sect">Comfort settings</div>
                 ${renderValueGrid(comfort)}
+                <div style="margin-top:6px;">
+                    ${this.switchRow('Comfort alerts', 'comfort_alerts', e.comfort_alerts)}
+                </div>
                 ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
                 <div class="stat">
                     ${tile('Cost today', moneyText(hass, e.cost_today))}

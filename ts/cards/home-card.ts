@@ -32,19 +32,6 @@ export class HomeCard extends ComfortCard {
         return typeof script === 'string' && script !== '' ? ` - via ${script}` : '';
     }
 
-    private _switchRow(label: string, key: string, entityId: string | undefined) {
-        if (!entityId) {
-            return nothing;
-        }
-        const on = isOn(this.hass!, entityId);
-        return html`<div class="nrow"><span>${label}</span>${renderSwitch({
-            label,
-            on,
-            disabled: !this.admin || this._pending.has(key),
-            onToggle: () => this.toggle(key, entityId, on)
-        })}</div>`;
-    }
-
     protected renderCard(entry: HomeInfo) {
         const hass = this.hass!;
         const e = entry.home_entities;
@@ -86,7 +73,7 @@ export class HomeCard extends ComfortCard {
                 </div>
                 <div class="sect">Notifications${this._delivery(entry)}</div>
                 <div style="margin-top:6px;">
-                    ${this._switchRow('Window suggestions', 'window_suggestions', e.window_suggestions)}
+                    ${this.switchRow('Window suggestions', 'window_suggestions', e.window_suggestions)}
                 </div>
                 <div class="grid2">${quiet('Quiet from', e.quiet_start)}${quiet('Quiet until', e.quiet_end)}</div>
                 <div class="sect">Home comfort defaults</div>

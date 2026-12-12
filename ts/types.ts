@@ -73,6 +73,16 @@ export interface HomeAssistant {
 export const EVENT_EDIT = 'comfort-optimizer-edit';
 export const EVENT_ADD_ZONE = 'comfort-optimizer-add-zone';
 
+/**
+ * Dispatched on `window` (after a save) to make the cards fetch their data
+ * again; without an `entry_id` every card refetches.
+ */
+export const EVENT_REFRESH = 'comfort-optimizer-refresh';
+
+export interface RefreshEventDetail {
+    entry_id?: string;
+}
+
 export interface EditEventDetail {
     entry_id: string;
     zone_id: string | null;

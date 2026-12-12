@@ -1,7 +1,8 @@
 import { LitElement, PropertyValues, TemplateResult, html, nothing } from 'lit';
 
 import { getHomes } from '../api';
-import { HomeAssistant, HomeInfo, isHome } from '../types';
+import { EVENT_REFRESH, HomeAssistant, HomeInfo, RefreshEventDetail, isHome } from '../types';
+import { renderSwitch } from './parts/switch';
 import { Cell, nextValue } from './parts/value-grid';
 import {
     DEG, MISSING, entityState, errorText, isNotLoaded, stateNumber, temperatureText, timeText,
@@ -41,7 +42,9 @@ export abstract class ComfortCard extends LitElement {
     protected _pending: ReadonlySet<string> = new Set();
     protected _error = '';
     protected _menu = false;
-    private _loading = false;
+    /** The config a load was started for, and a counter that drops stale answers. */
+    private _requested?: CardConfig;
+    private _seq = 0;
     private _retry?: ReturnType<typeof setTimeout>;
 
     setConfig(config: CardConfig): void {
@@ -57,8 +60,22 @@ export abstract class ComfortCard extends LitElement {
         return 4;
     }
 
+    connectedCallback(): void {
+        super.connectedCallback();
+        window.addEventListener(EVENT_REFRESH, this._onRefresh);
+    }
+
+    private _onRefresh = (event: Event): void => {
+        const id = (event as CustomEvent<RefreshEventDetail | null>).detail?.entry_id;
+        if (this._config && this.hass && (id === undefined || id === this._config.entry_id)) {
+            this._requested = this._config;
+            void this._load(this._config);
+        }
+    };
+
     disconnectedCallback(): void {
         super.disconnectedCallback();
+        window.removeEventListener(EVENT_REFRESH, this._onRefresh);
         clearTimeout(this._retry);
         this._retry = undefined;
     }
@@ -68,26 +85,30 @@ export abstract class ComfortCard extends LitElement {
     }
 
     protected willUpdate(changed: PropertyValues): void {
-        if (this.hass && this._config && this._status === 'loading' && !this._loading) {
-            void this._load();
+        if (
+            this.hass && this._config && this._status === 'loading' &&
+            this._requested !== this._config
+        ) {
+            this._requested = this._config;
+            void this._load(this._config);
         } else if (changed.has('hass') && this._status === 'failed' && !this._retry) {
             this._retry = setTimeout(() => {
                 this._retry = undefined;
+                this._requested = undefined;
                 this._status = 'loading';
             }, RETRY_MS);
         }
     }
 
-    private async _load(): Promise<void> {
+    private async _load(config: CardConfig): Promise<void> {
         const hass = this.hass;
-        const config = this._config;
-        if (!hass || !config) {
+        if (!hass) {
             return;
         }
-        this._loading = true;
+        const seq = ++this._seq;
         try {
             const { entries } = await getHomes(hass, config.entry_id);
-            if (config !== this._config) {
+            if (seq !== this._seq) {
                 return;
             }
             const entry = entries.find((e) => e.entry_id === config.entry_id);
@@ -98,9 +119,9 @@ export abstract class ComfortCard extends LitElement {
                 this._status = 'invalid';
             }
         } catch {
-            this._status = 'failed';
-        } finally {
-            this._loading = false;
+            if (seq === this._seq && this._entry === undefined) {
+                this._status = 'failed';
+            }
         }
     }
 
@@ -134,6 +155,20 @@ export abstract class ComfortCard extends LitElement {
         if (entityId) {
             void this.call(key, 'switch', on ? 'turn_off' : 'turn_on', { entity_id: entityId });
         }
+    }
+
+    /** A labelled switch row bound to a switch entity; omitted without the entity. */
+    protected switchRow(label: string, key: string, entityId: string | undefined) {
+        if (!entityId) {
+            return nothing;
+        }
+        const on = entityState(this.hass as HomeAssistant, entityId)?.state === 'on';
+        return html`<div class="nrow"><span>${label}</span>${renderSwitch({
+            label,
+            on,
+            disabled: !this.admin || this._pending.has(key),
+            onToggle: () => this.toggle(key, entityId, on)
+        })}</div>`;
     }
 
     protected press(entityId: string): void {
