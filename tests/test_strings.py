@@ -155,6 +155,7 @@ def test_exceptions_have_strings() -> None:
         "comfort_invalid",
         "zone_overrides_invalid",
         "zone_not_found",
+        "entry_not_found",
         "not_loaded",
     }
     assert "{zone}" in exceptions["zone_overrides_invalid"]["message"]

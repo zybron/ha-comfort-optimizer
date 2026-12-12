@@ -53,7 +53,16 @@ from .const import (
     CONF_WINDOW_SENSORS,
     CONF_WRITE_MIN_CHANGE,
     CONF_WRITE_MIN_INTERVAL_MIN,
+    DEFAULT_BEDROOM,
+    DEFAULT_MANUAL_PAUSE_H,
+    DEFAULT_MIN_GAP_F,
     DEFAULT_NOTIFY_MODE,
+    DEFAULT_RECOVERY_MIN,
+    DEFAULT_STALE_MIN,
+    DEFAULT_TEMP_COMBINE,
+    DEFAULT_UNOCC_DELAY_MIN,
+    DEFAULT_WRITE_MIN_CHANGE_F,
+    DEFAULT_WRITE_MIN_INTERVAL_MIN,
     MIN_GAP_LIMIT_F,
     NOTIFY_MODE_SCRIPT,
     PRICE_MODE_SCHEDULE,
@@ -256,6 +265,22 @@ def zone_with_invalid_overrides(
 
 
 # --- Zones ---
+
+
+def zone_defaults(unit: str) -> dict[str, Any]:
+    """The zone settings that have a default (a new zone starts from these)."""
+    return {
+        CONF_TEMP_COMBINE: DEFAULT_TEMP_COMBINE,
+        CONF_BEDROOM: DEFAULT_BEDROOM,
+        CONF_MIN_GAP: temp_delta(unit, DEFAULT_MIN_GAP_F),
+        CONF_WRITE_MIN_CHANGE: temp_delta(unit, DEFAULT_WRITE_MIN_CHANGE_F),
+        CONF_WRITE_MIN_INTERVAL_MIN: DEFAULT_WRITE_MIN_INTERVAL_MIN,
+        CONF_MANUAL_PAUSE_H: DEFAULT_MANUAL_PAUSE_H,
+        CONF_UNOCC_DELAY_MIN: DEFAULT_UNOCC_DELAY_MIN,
+        CONF_RECOVERY_MIN: DEFAULT_RECOVERY_MIN,
+        CONF_STALE_MIN: DEFAULT_STALE_MIN,
+        CONF_OVERRIDES: {},
+    }
 
 
 def zone_from_input(

@@ -92,16 +92,7 @@ from .const import (
     CONF_WINDOW_SENSORS,
     CONF_WRITE_MIN_CHANGE,
     CONF_WRITE_MIN_INTERVAL_MIN,
-    DEFAULT_BEDROOM,
-    DEFAULT_MANUAL_PAUSE_H,
-    DEFAULT_MIN_GAP_F,
     DEFAULT_NOTIFY_MODE,
-    DEFAULT_RECOVERY_MIN,
-    DEFAULT_STALE_MIN,
-    DEFAULT_TEMP_COMBINE,
-    DEFAULT_UNOCC_DELAY_MIN,
-    DEFAULT_WRITE_MIN_CHANGE_F,
-    DEFAULT_WRITE_MIN_INTERVAL_MIN,
     DOMAIN,
     MIN_GAP_LIMIT_F,
     NOTIFY_MODE_SCRIPT,
@@ -126,6 +117,7 @@ from .validation import (
     is_set,
     validate_home,
     validate_zone,
+    zone_defaults,
     zone_from_input,
     zone_with_invalid_overrides,
 )
@@ -664,21 +656,6 @@ class ComfortOptimizerOptionsFlow(_RatePeriodStepMixin, OptionsFlow):
 # --- Zone subentry flow ---
 
 
-def _zone_defaults(unit: str) -> dict[str, Any]:
-    return {
-        CONF_TEMP_COMBINE: DEFAULT_TEMP_COMBINE,
-        CONF_BEDROOM: DEFAULT_BEDROOM,
-        CONF_MIN_GAP: temp_delta(unit, DEFAULT_MIN_GAP_F),
-        CONF_WRITE_MIN_CHANGE: temp_delta(unit, DEFAULT_WRITE_MIN_CHANGE_F),
-        CONF_WRITE_MIN_INTERVAL_MIN: DEFAULT_WRITE_MIN_INTERVAL_MIN,
-        CONF_MANUAL_PAUSE_H: DEFAULT_MANUAL_PAUSE_H,
-        CONF_UNOCC_DELAY_MIN: DEFAULT_UNOCC_DELAY_MIN,
-        CONF_RECOVERY_MIN: DEFAULT_RECOVERY_MIN,
-        CONF_STALE_MIN: DEFAULT_STALE_MIN,
-        CONF_OVERRIDES: {},
-    }
-
-
 def _zone_schema(unit: str, current: Mapping[str, Any]) -> probatio.Schema:
     advanced = probatio.Schema(
         {
@@ -786,10 +763,10 @@ class ZoneSubentryFlow(ConfigSubentryFlow):
         unit = self._unit()
         if self._reconfiguring:
             subentry = self._get_reconfigure_subentry()
-            current: dict[str, Any] = {**_zone_defaults(unit), **subentry.data}
+            current: dict[str, Any] = {**zone_defaults(unit), **subentry.data}
             own_id: str | None = subentry.subentry_id
         else:
-            current = _zone_defaults(unit)
+            current = zone_defaults(unit)
             own_id = None
         errors: dict[str, str] = {}
         if user_input is not None:

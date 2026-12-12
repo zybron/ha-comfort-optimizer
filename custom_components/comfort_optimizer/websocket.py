@@ -37,11 +37,12 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import time
+import logging
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -68,7 +69,6 @@ from .const import (
     PRICE_MODE_SCHEDULE,
     SUBENTRY_ZONE,
 )
-from .config_flow import _zone_defaults
 from .live import (
     async_set_home_flags,
     async_set_home_values,
@@ -84,10 +84,18 @@ from .validation import (
     is_set,
     validate_home,
     validate_zone,
+    zone_defaults,
     zone_with_invalid_overrides,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 EVENT_LOVELACE_UPDATED = "lovelace_updated"
+# hass.data key: ids of the homes whose structural change is waiting for its
+# reload, so that the dashboard is refreshed once the reload has finished.
+_PENDING_REFRESH = f"{DOMAIN}_pending_refresh"
+# Home and zone keys that only an administrator is shown.
+_PRIVATE_KEYS = ("notify_services", "notify_script", "people", "hands_off")
 
 _HOME_FIELDS = (*HOME_KEYS, *COMFORT_FIELDS, CONF_WINDOW_SUGGESTIONS)
 _ZONE_FIELDS = (*ZONE_KEYS, *COMFORT_FIELDS, CONF_COMFORT_ALERTS)
@@ -167,6 +175,11 @@ def _json_comfort(settings: Any) -> dict[str, Any]:
     }
 
 
+def _visible(config: Any, admin: bool) -> dict[str, Any]:
+    """The stored config; without the notification targets and people for others."""
+    return {k: v for k, v in config.items() if admin or k not in _PRIVATE_KEYS}
+
+
 def _entities(
     registry: er.EntityRegistry, entry: ConfigEntry
 ) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
@@ -187,7 +200,7 @@ def _entities(
     return home, zones
 
 
-def _describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+def _describe(hass: HomeAssistant, entry: ConfigEntry, admin: bool) -> dict[str, Any]:
     devices = dr.async_get(hass)
     home_entities, zone_entities = _entities(er.async_get(hass), entry)
     unit = entry.data[CONF_UNIT]
@@ -204,7 +217,7 @@ def _describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
             {
                 "zone_id": zone_id,
                 "title": subentry.title,
-                "data": dict(subentry.data),
+                "data": _visible(subentry.data, admin),
                 "effective": _json_comfort(
                     zone_settings(home, subentry.data.get(CONF_OVERRIDES) or {})
                 ),
@@ -216,7 +229,7 @@ def _describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "entry_id": entry.entry_id,
         "title": entry.title,
         "unit": unit,
-        "home": dict(entry.options),
+        "home": _visible(entry.options, admin),
         "home_device_id": None if home_device is None else home_device.id,
         "home_entities": home_entities,
         "zones": zones,
@@ -242,9 +255,17 @@ async def ws_get(
     except _Rejected as err:
         _send_rejected(connection, msg["id"], err)
         return
-    connection.send_result(
-        msg["id"], {"entries": [_describe(hass, entry) for entry in entries]}
-    )
+    admin = connection.user.is_admin
+    described = []
+    for entry in entries:
+        try:
+            described.append(_describe(hass, entry, admin))
+        except ValueError:
+            _LOGGER.warning("The settings of %s are invalid; not listed in full", entry.title)
+            described.append(
+                {"entry_id": entry.entry_id, "title": entry.title, "error": "comfort_invalid"}
+            )
+    connection.send_result(msg["id"], {"entries": described})
 
 
 def _live_error(err: ServiceValidationError) -> _Rejected:
@@ -252,8 +273,38 @@ def _live_error(err: ServiceValidationError) -> _Rejected:
     return _Rejected(err.translation_key or "comfort_invalid", "invalid", placeholders)
 
 
-def _fire_lovelace_updated(hass: HomeAssistant) -> None:
-    hass.bus.async_fire(EVENT_LOVELACE_UPDATED, {"url_path": None})
+def _mark_refresh(hass: HomeAssistant, entry_id: str) -> None:
+    """Note that the home's reload (from a structural change) must refresh dashboards."""
+    hass.data.setdefault(_PENDING_REFRESH, set()).add(entry_id)
+
+
+def _unmark_refresh(hass: HomeAssistant, entry_id: str) -> None:
+    hass.data.get(_PENDING_REFRESH, set()).discard(entry_id)
+
+
+@callback
+def async_fire_pending_refresh(hass: HomeAssistant, entry_id: str) -> None:
+    """Make open strategy dashboards regenerate, if a structural change asked for it.
+
+    Called at the end of the home's setup, so that the entities the change
+    created exist when the dashboards ask for them. Ordinary startups fire
+    nothing.
+    """
+    pending = hass.data.get(_PENDING_REFRESH)
+    if pending and entry_id in pending:
+        pending.discard(entry_id)
+        hass.bus.async_fire(EVENT_LOVELACE_UPDATED, {"url_path": None})
+
+
+def _require_loaded(entry: ConfigEntry) -> None:
+    """Refuse a live change while the home is unloaded or reloading."""
+    if entry.state is not ConfigEntryState.LOADED:
+        raise _Rejected("not_loaded")
+
+
+def _require_bool_flags(flags: dict[str, Any]) -> None:
+    if not all(isinstance(value, bool) for value in flags.values()):
+        raise TypeError("a notification switch must be true or false")
 
 
 def _clean_home_value(key: str, value: Any) -> Any:
@@ -298,6 +349,9 @@ async def _update_home(
     unit = entry.data[CONF_UNIT]
 
     if not structural:
+        # Everything is checked before the first write: no partial change.
+        _require_loaded(entry)
+        _require_bool_flags(flags)
         try:
             if comfort:
                 await async_set_home_values(hass, entry, comfort)
@@ -337,8 +391,9 @@ async def _update_home(
         **comfort_from_input(comfort),
         **{k: bool(v) for k, v in flags.items()},
     }
-    hass.config_entries.async_update_entry(entry, options=options)
-    _fire_lovelace_updated(hass)
+    _mark_refresh(hass, entry.entry_id)
+    if not hass.config_entries.async_update_entry(entry, options=options):
+        _unmark_refresh(hass, entry.entry_id)
 
 
 def _split_zone(data: dict[str, Any]) -> tuple[dict, dict, dict]:
@@ -390,7 +445,7 @@ async def ws_add_zone(
         structural, comfort, flags = _split_zone(msg["data"])
         zone = {
             **dict.fromkeys(ZONE_KEYS),
-            **_zone_defaults(entry.data[CONF_UNIT]),
+            **zone_defaults(entry.data[CONF_UNIT]),
             **structural,
         }
         for key in _ZONE_LISTS:
@@ -409,8 +464,8 @@ async def ws_add_zone(
     subentry = ConfigSubentry(
         data=zone, subentry_type=SUBENTRY_ZONE, title=zone[CONF_NAME], unique_id=None
     )
+    _mark_refresh(hass, entry.entry_id)
     hass.config_entries.async_add_subentry(entry, subentry)
-    _fire_lovelace_updated(hass)
     connection.send_result(msg["id"], {"zone_id": subentry.subentry_id})
 
 
@@ -433,6 +488,9 @@ async def ws_update_zone(
         subentry = _zone(entry, msg["zone_id"])
         structural, comfort, flags = _split_zone(msg["data"])
         if not structural:
+            # Everything is checked before the first write: no partial change.
+            _require_loaded(entry)
+            _require_bool_flags(flags)
             try:
                 if comfort:
                     await async_set_zone_values(hass, entry, subentry.subentry_id, comfort)
@@ -461,10 +519,11 @@ async def ws_update_zone(
     except (TypeError, ValueError, AttributeError):
         _bad_value(connection, msg["id"])
         return
-    hass.config_entries.async_update_subentry(
+    _mark_refresh(hass, entry.entry_id)
+    if not hass.config_entries.async_update_subentry(
         entry, subentry, title=zone[CONF_NAME], data=zone
-    )
-    _fire_lovelace_updated(hass)
+    ):
+        _unmark_refresh(hass, entry.entry_id)
     connection.send_result(msg["id"])
 
 
@@ -487,6 +546,6 @@ async def ws_remove_zone(
     except _Rejected as err:
         _send_rejected(connection, msg["id"], err)
         return
+    _mark_refresh(hass, entry.entry_id)
     hass.config_entries.async_remove_subentry(entry, msg["zone_id"])
-    _fire_lovelace_updated(hass)
     connection.send_result(msg["id"])

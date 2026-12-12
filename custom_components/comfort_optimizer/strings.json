@@ -575,6 +575,9 @@
     },
     "zone_not_found": {
       "message": "This zone was not found."
+    },
+    "entry_not_found": {
+      "message": "This Comfort Optimizer home was not found."
     }
   }
 }

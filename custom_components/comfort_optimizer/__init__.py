@@ -11,7 +11,7 @@ from .coordinator import HomeCoordinator
 from .entity import async_register_home_device
 from .notices import EVENT_NOTIFICATION_ACTION, HomeNotifier, action_listener
 from .store import async_remove_home_stores
-from .websocket import async_register_websocket_commands
+from .websocket import async_fire_pending_refresh, async_register_websocket_commands
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -51,6 +51,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> b
     # Options changes and zone (subentry) additions, edits and removals all
     # fire the update listeners; reload so they take effect.
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+    # A structural change made through the dashboard is now fully in place.
+    async_fire_pending_refresh(hass, entry.entry_id)
     return True
 
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import async_capture_events
 
@@ -141,12 +143,13 @@ async def test_update_home_rejected_for_non_admin(
 
 
 async def test_add_zone_duplicate_name_same_error_as_flow(
-    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+    hass: HomeAssistant, world: World, hass_ws_client
 ) -> None:
     world.climate(CLIMATE_2)
     entry = make_entry(hass, [zone_data()])
     await setup(hass, entry)
     client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
 
     response = await _call(
         client, "add_zone", entry_id=entry.entry_id, data={**ENTRY_ADD, CONF_NAME: " main "}
@@ -157,13 +160,31 @@ async def test_add_zone_duplicate_name_same_error_as_flow(
     # The key the zone dialog shows for the same mistake.
     assert response["error"]["message"] == "name_taken"
     assert len(entry.subentries) == 1
+    assert not events
 
-    # A distinct name is added with the dialog's defaults.
-    events = async_capture_events(hass, "lovelace_updated")
+    # A distinct name is added with the dialog's defaults. The dashboard is
+    # told once the reload has created the zone's entities (not before).
+    at_event: list[set[str]] = []
+
+    def _on_event(event) -> None:
+        at_event.append(
+            {
+                item.unique_id
+                for item in er.async_entries_for_config_entry(
+                    er.async_get(hass), entry.entry_id
+                )
+            }
+        )
+
+    hass.bus.async_listen("lovelace_updated", _on_event)
     response = await _call(client, "add_zone", entry_id=entry.entry_id, data=ENTRY_ADD)
-    await hass.async_block_till_done()
     assert response["success"], response
     zone_id = response["result"]["zone_id"]
+    await hass.async_block_till_done()
+    assert len(at_event) == 1
+    assert any(uid.startswith(f"{entry.entry_id}_{zone_id}_") for uid in at_event[0])
+    got = (await _call(client, "get"))["result"]["entries"][0]["zones"]
+    assert next(z for z in got if z["zone_id"] == zone_id)["entities"]
     assert entry.subentries[zone_id].data[CONF_CLIMATE] == CLIMATE_2
     assert entry.subentries[zone_id].data["min_gap"] == 2.0
     assert len(events) == 1
@@ -239,7 +260,7 @@ async def test_update_zone_comfort_only_no_reload(
 
 
 async def test_remove_zone_fires_lovelace_updated(
-    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+    hass: HomeAssistant, world: World, hass_ws_client
 ) -> None:
     world.climate(CLIMATE_2)
     entry = make_entry(hass, [zone_data(), zone_data("Upstairs", CLIMATE_2)])
@@ -264,12 +285,13 @@ async def test_remove_zone_fires_lovelace_updated(
 
 
 async def test_update_home_structural_reloads_and_fires_event(
-    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+    hass: HomeAssistant, world: World, hass_ws_client
 ) -> None:
     entry = make_entry(hass, [zone_data()])
-    await setup(hass, entry)
+    old = await setup(hass, entry)
     client = await hass_ws_client(hass)
     events = async_capture_events(hass, "lovelace_updated")
+    assert not events  # an ordinary startup fires nothing
 
     response = await _call(
         client,
@@ -284,11 +306,19 @@ async def test_update_home_structural_reloads_and_fires_event(
     assert entry.options["max_temp"] == 79.0
     assert entry.options["outdoor_temp"] is None
     assert len(events) == 1
-    reload_mock.assert_awaited_once()
+    assert entry.runtime_data is not old  # reloaded
+
+    # A change that changes nothing reloads nothing and leaves no pending
+    # refresh behind to fire on a later, unrelated reload.
+    await _call(client, "update_home", entry_id=entry.entry_id, values={"flat_price": 0.2})
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(events) == 1
 
 
 async def test_update_zone_structural_reloads_and_validates(
-    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+    hass: HomeAssistant, world: World, hass_ws_client
 ) -> None:
     world.climate(CLIMATE_2)
     entry = make_entry(hass, [zone_data()])
@@ -322,4 +352,168 @@ async def test_update_zone_structural_reloads_and_validates(
     assert subentry.data["climate"] == CLIMATE_2
     assert subentry.data["overrides"]["max_temp"] == 77.0
     assert len(events) == 1
-    reload_mock.assert_awaited_once()
+
+
+async def test_update_zone_structural_fires_after_reload(
+    hass: HomeAssistant, world: World, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+
+    response = await _call(
+        client, "update_zone", entry_id=entry.entry_id, zone_id=zone.zone_id,
+        data={"bedroom": True},
+    )
+    assert response["success"]
+    await hass.async_block_till_done()
+    assert len(events) == 1
+
+
+async def test_update_zone_time_comfort_value(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client, "update_zone", entry_id=entry.entry_id, zone_id=zone.zone_id,
+        data={"sleep_start": "21:15"},
+    )
+    await hass.async_block_till_done()
+
+    assert response["success"], response
+    assert entry.subentries[zone.zone_id].data["overrides"]["sleep_start"] == "21:15:00"
+    assert zone.settings.sleep_start == time(21, 15)
+    reload_mock.assert_not_called()
+    got = (await _call(client, "get"))["result"]["entries"][0]["zones"][0]
+    assert got["effective"]["sleep_start"] == "21:15:00"
+
+
+async def test_update_home_comfort_only_live(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+
+    response = await _call(
+        client, "update_home", entry_id=entry.entry_id,
+        values={"max_temp": 79.5, "quiet_start": "21:30", "window_suggestions": False},
+    )
+    await hass.async_block_till_done()
+
+    assert response["success"], response
+    reload_mock.assert_not_called()
+    assert entry.options["max_temp"] == 79.5
+    assert entry.options["quiet_start"] == "21:30:00"
+    assert entry.options["window_suggestions"] is False
+    assert coordinator.settings.max_temp == 79.5
+    assert not events
+
+
+async def test_update_home_structural_with_invalidating_override(
+    hass: HomeAssistant, world: World, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data(overrides={"min_temp_awake": 74.0})])
+    await setup(hass, entry)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+    before = dict(entry.options)
+
+    response = await _call(
+        client, "update_home", entry_id=entry.entry_id,
+        values={"flat_price": 0.3, "max_temp": 73.0},
+    )
+    await hass.async_block_till_done()
+
+    assert response["error"]["message"] == "zone_overrides_invalid"
+    assert dict(entry.options) == before
+    assert not events
+
+
+async def test_add_zone_validation_failure_changes_nothing(
+    hass: HomeAssistant, world: World, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+
+    response = await _call(
+        client, "add_zone", entry_id=entry.entry_id,
+        data={**ENTRY_ADD, CONF_CLIMATE: "climate.missing"},
+    )
+    await hass.async_block_till_done()
+
+    assert response["error"]["message"] == "entity_not_found"
+    assert len(entry.subentries) == 1
+    assert not events
+
+
+async def test_get_hides_notification_targets_from_non_admin(
+    hass: HomeAssistant, world: World, hass_ws_client, hass_read_only_access_token
+) -> None:
+    entry = make_entry(
+        hass, [zone_data()], people=["person.a"], notify_services=["notify.x"]
+    )
+    await setup(hass, entry)
+    admin = await hass_ws_client(hass)
+    other = await hass_ws_client(hass, hass_read_only_access_token)
+
+    full = (await _call(admin, "get"))["result"]["entries"][0]
+    limited = (await _call(other, "get"))["result"]["entries"][0]
+
+    for key in ("people", "notify_services", "notify_script", "hands_off"):
+        assert key in full["home"]
+        assert key not in limited["home"]
+    assert limited["home"]["max_temp"] == full["home"]["max_temp"]
+    assert limited["zones"][0]["data"]["climate"] == "climate.test_main"
+
+
+async def test_get_survives_invalid_entry_settings(
+    hass: HomeAssistant, world: World, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    client = await hass_ws_client(hass)
+
+    with patch(
+        "custom_components.comfort_optimizer.websocket.home_settings",
+        side_effect=ValueError("bad"),
+    ):
+        response = await _call(client, "get")
+
+    assert response["success"]
+    [listed] = response["result"]["entries"]
+    assert listed["entry_id"] == entry.entry_id
+    assert listed["error"] == "comfort_invalid"
+
+
+async def test_update_home_no_partial_write(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    client = await hass_ws_client(hass)
+    before = dict(entry.options)
+
+    response = await _call(
+        client, "update_home", entry_id=entry.entry_id,
+        values={"max_temp": 79.0, "window_suggestions": "maybe"},
+    )
+    assert response["error"]["code"] == "invalid_format"
+    assert dict(entry.options) == before
+
+    response = await _call(
+        client, "update_zone", entry_id=entry.entry_id, zone_id=zone.zone_id,
+        data={"max_temp": 75.0, "comfort_alerts": "maybe"},
+    )
+    assert response["error"]["code"] == "invalid_format"
+    assert not entry.subentries[zone.zone_id].data["overrides"]
