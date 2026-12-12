@@ -22,9 +22,10 @@ Pure Python: standard library and the core types only.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from .humidity import predict_rh
@@ -66,10 +67,12 @@ class DehumPoint:
 # --- Weighted statistics over (weekend, hour) cells -------------------------
 
 
-def _chunks(
-    t0: datetime, t1: datetime, zone: tzinfo
-) -> Iterator[tuple[Cell, int]]:
-    """Split [t0, t1) at local hour boundaries: (cell, microseconds) pieces."""
+def _chunks(t0: datetime, t1: datetime, zone: tzinfo) -> Iterator[tuple[Cell, int]]:
+    """Split [t0, t1) at local hour boundaries: (cell, microseconds) pieces.
+
+    `t0` and `t1` must be in UTC, so that every sum and difference is elapsed
+    time; `zone` is only used to name the cell of each piece.
+    """
     cur = t0
     while cur < t1:
         local = cur.astimezone(zone)
@@ -86,16 +89,27 @@ def _chunks(
 def _intervals(
     points: Sequence[Any], start: datetime, end: datetime
 ) -> Iterator[tuple[Any, datetime, datetime]]:
-    """Each usable point with the part of its hold inside [start, end)."""
-    if not (is_aware(start) and is_aware(end)) or end <= start:
+    """Each usable point with the part of its hold inside [start, end), in UTC.
+
+    Everything is converted to UTC first: datetimes sharing a ZoneInfo
+    compare and subtract by wall clock, which is wrong across a DST change.
+    """
+    if not (is_aware(start) and is_aware(end)):
+        return
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    if end <= start:
         return
     usable = sorted(
-        (p for p in points if isinstance(p.t, datetime) and is_aware(p.t)),
-        key=lambda p: p.t,
+        (
+            (p.t.astimezone(UTC), p)
+            for p in points
+            if isinstance(p.t, datetime) and is_aware(p.t)
+        ),
+        key=lambda pair: pair[0],
     )
-    for i, point in enumerate(usable):
-        held_until = usable[i + 1].t if i + 1 < len(usable) else end
-        t0, t1 = max(point.t, start), min(held_until, end)
+    for i, (at, point) in enumerate(usable):
+        held_until = usable[i + 1][0] if i + 1 < len(usable) else end
+        t0, t1 = max(at, start), min(held_until, end)
         if t0 < t1:
             yield point, t0, t1
 
@@ -119,9 +133,7 @@ def _finite(value: Any) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def _cell_medians(
-    samples: dict[Cell, list[tuple[float, int]]],
-) -> dict[Cell, float] | None:
+def _cell_medians(samples: dict[Cell, list[tuple[float, int]]]) -> dict[Cell, float] | None:
     """A median for all 48 cells (empty ones take the overall median), or None."""
     everything = [pair for pairs in samples.values() for pair in pairs]
     overall = _median(everything)
@@ -156,14 +168,11 @@ def _key(cell: Cell) -> str:
 
 
 def _parse_key(key: Any) -> Cell:
-    try:
-        weekend, hour = str(key).split(":")
-        cell = (weekend == "1", int(hour))
-        if weekend not in ("0", "1") or not 0 <= cell[1] < _HOURS:
-            raise ValueError
-    except ValueError:
-        raise ValueError(f"bad cell key {key!r}") from None
-    return cell
+    """Parse "w:h" (w 0 or 1, h 0-23, ASCII digits, no padding) into a cell."""
+    match = re.fullmatch(r"([01]):(1?[0-9]|2[0-3])", key) if isinstance(key, str) else None
+    if match is None:
+        raise ValueError(f"bad cell key {key!r}")
+    return match.group(1) == "1", int(match.group(2))
 
 
 def _read_map(raw: Any, name: str, kind: str) -> dict[Cell, Any]:
@@ -180,6 +189,8 @@ def _read_map(raw: Any, name: str, kind: str) -> dict[Cell, Any]:
             if number is None:
                 raise ValueError(f"{name}[{key!r}] must be a finite number")
             out[_parse_key(key)] = number
+    if out.keys() != set(_ALL_CELLS):
+        raise ValueError(f"{name} must hold exactly the 48 (weekend, hour) cells")
     return out
 
 
@@ -296,10 +307,13 @@ def baseline_step(
     the setpoint, at most the model's maximum energy per step. A mode whose
     coefficient or maximum energy is missing (None, 0 or not finite) cannot
     run (its coefficient counts as 0), and neither can one whose coefficient
-    has the wrong sign. If the free-running temperature is not finite (bad
-    `a`, `g` or inputs), nothing runs and `t_next` is `t_in`. Cooling is checked before heating (they only both apply to an
+    has the wrong sign. If `t_in`, `t_out`, a setpoint or the free-running
+    temperature is not finite, nothing runs and `t_next` is `t_in` exactly as
+    given. Cooling is checked before heating (they only both apply to an
     inverted band, where cooling wins).
     """
+    if not all(_finite(v) is not None for v in (t_in, t_out, cool_sp, heat_sp)):
+        return 0.0, 0.0, t_in
     c_cool, max_cool = _finite(p.c_cool), _finite(p.max_cool_kwh)
     c_heat, max_heat = _finite(p.c_heat), _finite(p.max_heat_kwh)
     # An unusable coefficient is 0 in the model, so it can never poison a sum.

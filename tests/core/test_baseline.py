@@ -436,3 +436,174 @@ def test_baseline_dehum_without_params_keeps_rh():
     e, rh_next = baseline_dehum_step(None, 70.0, 74.0, 55.0, 0.0, 50.0, True, 0.25, UNIT_F)
     assert e == 0.25
     assert rh_next == 70.0
+
+
+# --- DST: points and window in a ZoneInfo (elapsed time, not wall clock) -----
+
+
+def test_fall_back_repeated_hour_counts_twice_with_zoneinfo_inputs():
+    # 2026-11-01 (a Sunday): 01:00 happens twice. 70 holds from 00:00 EDT to the
+    # second 01:00 (fold=1, EST): two elapsed hours; 80 holds for the next three.
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=NY)
+    second_one = datetime(2026, 11, 1, 1, 0, fold=1, tzinfo=NY)
+    end = datetime(2026, 11, 1, 4, 0, tzinfo=NY)
+    points = [_cool(start, 70.0), _cool(second_one, 80.0), _off(end)]
+    s = derive_schedule(points, LIMITS, start, end, NY)
+    assert s.cool[(True, 0)] == 70.0
+    # Hour 1: one elapsed hour of 70 (EDT) and one of 80 (EST) tie; lower wins.
+    assert s.cool[(True, 1)] == 70.0
+    assert s.cool[(True, 2)] == 80.0
+    assert s.cool[(True, 3)] == 80.0
+
+
+def test_fall_back_hour_weights_are_elapsed_time():
+    # Same day, 70 only inside the first 01:00 hour and 80 inside the second,
+    # plus 80 for hour 2: hour 1 holds one hour of each, hour 2 one of 80.
+    start = datetime(2026, 11, 1, 1, 0, tzinfo=NY)
+    second_one = datetime(2026, 11, 1, 1, 0, fold=1, tzinfo=NY)
+    end = datetime(2026, 11, 1, 2, 0, tzinfo=NY)  # 02:00 EST, three elapsed hours
+    points = [_cool(start, 70.0), _cool(second_one, 80.0), _cool(end, 90.0)]
+    s = derive_schedule(points, LIMITS, start, end, NY)
+    # Elapsed: 70 for 1 h, 80 for 1 h (both in local hour 1), nothing in hour 2.
+    assert s.cool[(True, 1)] == 70.0
+    assert s.cool[(True, 2)] == 70.0  # empty cell: overall median (tie, lower)
+
+
+def test_spring_forward_gap_is_not_counted_with_zoneinfo_inputs():
+    # 2026-03-08 (a Sunday): 02:00-03:00 does not exist. The window is three
+    # elapsed hours: 00:00 and 01:00 (EST), then 03:00 (EDT), one value each.
+    start = datetime(2026, 3, 8, 0, 0, tzinfo=NY)
+    end = datetime(2026, 3, 8, 4, 0, tzinfo=NY)
+    points = [
+        _cool(start, 70.0),
+        _cool(datetime(2026, 3, 8, 1, 0, tzinfo=NY), 80.0),
+        _cool(datetime(2026, 3, 8, 3, 0, tzinfo=NY), 60.0),
+        _off(end),
+    ]
+    s = derive_schedule(points, LIMITS, start, end, NY)
+    assert s.cool[(True, 0)] == 70.0
+    assert s.cool[(True, 1)] == 80.0
+    assert s.cool[(True, 3)] == 60.0
+    # The skipped hour has no data: overall median of one hour each (the middle).
+    assert s.cool[(True, 2)] == 70.0
+
+
+def test_dehum_fall_back_with_zoneinfo_inputs():
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=NY)
+    second_one = datetime(2026, 11, 1, 1, 0, fold=1, tzinfo=NY)
+    end = datetime(2026, 11, 1, 4, 0, tzinfo=NY)
+    points = [_dp(start, True, 45.0), _dp(second_one, False, 60.0), _dp(end, None, None)]
+    s = derive_dehum_schedule(points, start, end, NY)
+    assert s.on[(True, 0)] is True
+    assert s.target[(True, 0)] == 45.0
+    # Hour 1: one elapsed hour on (EDT) and one off (EST): exactly half is on.
+    assert s.on[(True, 1)] is True
+    assert s.target[(True, 1)] == 45.0
+    assert s.on[(True, 3)] is False
+    assert s.target[(True, 3)] == 60.0
+
+
+# --- Stored schedules must be complete and strict ----------------------------
+
+
+def _full_cells(value):
+    return {f"{w}:{h}": value for w in (0, 1) for h in range(24)}
+
+
+def _good_baseline_raw():
+    return {
+        "cool": _full_cells(76.0),
+        "heat": _full_cells(68.0),
+        "cool_fallback": False,
+        "heat_fallback": False,
+        "source_start": "2026-12-07T00:00:00+00:00",
+        "source_end": "2026-12-08T00:00:00+00:00",
+    }
+
+
+def _good_dehum_raw():
+    return {
+        "target": _full_cells(50.0),
+        "on": _full_cells(True),
+        "source_start": "2026-12-07T00:00:00+00:00",
+        "source_end": "2026-12-08T00:00:00+00:00",
+    }
+
+
+def test_good_raw_dicts_load():
+    assert len(BaselineSchedule.from_dict(_good_baseline_raw()).cool) == 48
+    assert len(DehumSchedule.from_dict(_good_dehum_raw()).on) == 48
+
+
+@pytest.mark.parametrize("field", ["cool", "heat"])
+@pytest.mark.parametrize("damage", ["empty", "47"])
+def test_baseline_from_dict_needs_all_48_cells(field, damage):
+    raw = _good_baseline_raw()
+    if damage == "empty":
+        raw[field] = {}
+    else:
+        del raw[field]["1:23"]
+    with pytest.raises(ValueError):
+        BaselineSchedule.from_dict(raw)
+
+
+@pytest.mark.parametrize("field", ["target", "on"])
+@pytest.mark.parametrize("damage", ["empty", "47"])
+def test_dehum_from_dict_needs_all_48_cells(field, damage):
+    raw = _good_dehum_raw()
+    if damage == "empty":
+        raw[field] = {}
+    else:
+        del raw[field]["0:0"]
+    with pytest.raises(ValueError):
+        DehumSchedule.from_dict(raw)
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [" 5", "+5", "0: 5", "0:+5", "0:5 ", "0:05", "00:5", "2:5", "0:24", "0:-1", "0:\u0665"],
+)
+def test_from_dict_keys_are_strict(bad_key):
+    raw = _good_baseline_raw()
+    del raw["cool"]["0:5"]
+    raw["cool"][bad_key] = 70.0
+    with pytest.raises(ValueError):
+        BaselineSchedule.from_dict(raw)
+    dehum = _good_dehum_raw()
+    del dehum["on"]["0:5"]
+    dehum["on"][bad_key] = True
+    with pytest.raises(ValueError):
+        DehumSchedule.from_dict(dehum)
+
+
+def test_round_trip_keeps_the_instant_of_zoneinfo_times():
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=NY)
+    end = datetime(2026, 11, 2, 0, 0, tzinfo=NY)
+    s = derive_schedule([SetpointPoint(start, "cool", None, 75.0)], LIMITS, start, end, NY)
+    back = BaselineSchedule.from_dict(json.loads(json.dumps(s.to_dict())))
+    # tzinfo identity is NOT preserved (a fixed offset comes back), only the instant.
+    assert back.source_start == s.source_start
+    assert back.source_end == s.source_end
+    assert back.source_end - back.source_start == timedelta(hours=25)
+
+
+# --- baseline_step guards ---------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("position", range(4))
+def test_baseline_step_non_finite_inputs_run_nothing(bad, position):
+    args = [85.0, 85.0, 75.0, 70.0]
+    args[position] = bad
+    e_cool, e_heat, t_next = baseline_step(_params(), *args)
+    assert (e_cool, e_heat) == (0.0, 0.0)
+    # t_next is t_in exactly as given (possibly non-finite itself).
+    assert t_next == args[0] or (math.isnan(bad) and position == 0 and math.isnan(t_next))
+
+
+def test_baseline_step_inverted_band_cools_first():
+    # Free-running 80, "cool above 70" and "heat below 85" both apply: cooling wins.
+    e_cool, e_heat, t_next = baseline_step(_params(), 80.0, 80.0, 70.0, 85.0)
+    assert e_cool == 1.0  # capped at max_cool_kwh
+    assert e_heat == 0.0
+    assert t_next == pytest.approx(78.0)
