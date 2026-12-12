@@ -1,0 +1,492 @@
+"""Websocket commands used by the dashboard (the live controls and zone cards).
+
+Commands (all need an administrator, except `get`):
+
+* `comfort_optimizer/get` `{entry_id?}`: the homes, their zones, their
+  effective comfort settings and the entity ids of their entities.
+* `comfort_optimizer/update_home` `{entry_id, values}`
+* `comfort_optimizer/add_zone` `{entry_id, data}`
+* `comfort_optimizer/update_zone` `{entry_id, zone_id, data}`
+* `comfort_optimizer/remove_zone` `{entry_id, zone_id}`
+
+Comfort values (and the notification switches) go through live.py and are
+applied without a reload. Every other key is validated with the same rules,
+and the same error keys, as the dialogs (validation.py), then written to the
+config entry or zone subentry, whose update listener reloads the home. After
+such a structural change the event `lovelace_updated` is fired, so open
+strategy dashboards regenerate.
+
+Entity keys in the `entities` / `home_entities` maps. They are read from the
+entity registry (the unique id is `{entry_id}_home_{key}` for the home and
+`{entry_id}_{zone_id}_{key}` for a zone), so the maps hold exactly the
+entities that exist. At the time of writing:
+
+* home: `enabled`, `windows_open`, `window_suggestions`, `windows_favorable`,
+  `cost_today`, `saved_today`, `minutes_outside_today`, `minutes_outside_month`,
+  the numbers `max_temp`, `min_temp_awake`, `min_temp_asleep`,
+  `humidity_goal`, `unocc_max_temp`, `unocc_min_temp`, and the times
+  `sleep_start`, `sleep_end`, `quiet_start`, `quiet_end`.
+* zone: `status`, `reason`, `target_low`, `target_high`, `model_error`,
+  `cost_today`, `saved_today`, `minutes_outside_today`,
+  `minutes_outside_month`, `shadow_mode`, `comfort_alerts`, the buttons
+  `resume`, `reset_learning`, `relearn_baseline`, `reset_overrides`, the same
+  numbers as the home, and the times `sleep_start`, `sleep_end`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import time
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from .const import (
+    COMFORT_FIELDS,
+    CONF_CLIMATE,
+    CONF_COMFORT_ALERTS,
+    CONF_HUMIDITY_SENSORS,
+    CONF_NAME,
+    CONF_NOTIFY_MODE,
+    CONF_OCCUPANCY_SENSORS,
+    CONF_OVERRIDES,
+    CONF_PRICE_MODE,
+    CONF_PRICE_SENSOR,
+    CONF_RATE_PERIODS,
+    CONF_TEMP_SENSORS,
+    CONF_UNIT,
+    CONF_WEATHER,
+    CONF_WINDOW_SENSORS,
+    CONF_WINDOW_SUGGESTIONS,
+    DOMAIN,
+    PRICE_MODE_SCHEDULE,
+    SUBENTRY_ZONE,
+)
+from .config_flow import _zone_defaults
+from .live import (
+    async_set_home_flags,
+    async_set_home_values,
+    async_set_zone_flags,
+    async_set_zone_values,
+)
+from .settings import home_settings, zone_settings
+from .validation import (
+    HOME_KEYS,
+    ZONE_KEYS,
+    comfort_from_input,
+    empty_home,
+    is_set,
+    validate_home,
+    validate_zone,
+    zone_with_invalid_overrides,
+)
+
+EVENT_LOVELACE_UPDATED = "lovelace_updated"
+
+_HOME_FIELDS = (*HOME_KEYS, *COMFORT_FIELDS, CONF_WINDOW_SUGGESTIONS)
+_ZONE_FIELDS = (*ZONE_KEYS, *COMFORT_FIELDS, CONF_COMFORT_ALERTS)
+# Add and update commands for the zone's list-valued keys.
+_ZONE_LISTS = (
+    CONF_TEMP_SENSORS,
+    CONF_HUMIDITY_SENSORS,
+    CONF_WINDOW_SENSORS,
+    CONF_OCCUPANCY_SENSORS,
+)
+# Home keys that are never blanked to None.
+_HOME_KEPT = (CONF_PRICE_MODE, CONF_NOTIFY_MODE)
+
+
+class _Rejected(Exception):
+    """A command that is refused, with the error to send."""
+
+    def __init__(
+        self,
+        key: str,
+        code: str = "invalid",
+        placeholders: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(key)
+        self.key = key
+        self.code = code
+        self.placeholders = placeholders
+
+
+@callback
+def async_register_websocket_commands(hass: HomeAssistant) -> None:
+    """Register the commands (registering again just replaces them)."""
+    websocket_api.async_register_command(hass, ws_get)
+    websocket_api.async_register_command(hass, ws_update_home)
+    websocket_api.async_register_command(hass, ws_add_zone)
+    websocket_api.async_register_command(hass, ws_update_zone)
+    websocket_api.async_register_command(hass, ws_remove_zone)
+
+
+def _send_rejected(
+    connection: websocket_api.ActiveConnection, msg_id: int, err: _Rejected
+) -> None:
+    connection.send_error(
+        msg_id,
+        err.code,
+        err.key,
+        translation_key=err.key,
+        translation_domain=DOMAIN,
+        translation_placeholders=err.placeholders,
+    )
+
+
+def _bad_value(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
+    """A value of the wrong type got past the schema (a number, a time)."""
+    connection.send_error(msg_id, "invalid_format", "A value has the wrong type")
+
+
+def _entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None or entry.domain != DOMAIN:
+        raise _Rejected("entry_not_found", "not_found")
+    return entry
+
+
+def _zone(entry: ConfigEntry, zone_id: str) -> ConfigSubentry:
+    subentry = entry.subentries.get(zone_id)
+    if subentry is None or subentry.subentry_type != SUBENTRY_ZONE:
+        raise _Rejected("zone_not_found", "not_found")
+    return subentry
+
+
+def _json_comfort(settings: Any) -> dict[str, Any]:
+    """Comfort settings as JSON values (times as "HH:MM:SS")."""
+    return {
+        name: value.strftime("%H:%M:%S") if isinstance(value, time) else value
+        for name, value in asdict(settings).items()
+    }
+
+
+def _entities(
+    registry: er.EntityRegistry, entry: ConfigEntry
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """The entity ids by key: the home's, and each zone's by zone id."""
+    home: dict[str, str] = {}
+    zones: dict[str, dict[str, str]] = {zone_id: {} for zone_id in entry.subentries}
+    home_prefix = f"{entry.entry_id}_home_"
+    for item in er.async_entries_for_config_entry(registry, entry.entry_id):
+        unique_id = item.unique_id
+        if unique_id.startswith(home_prefix):
+            home[unique_id[len(home_prefix) :]] = item.entity_id
+            continue
+        for zone_id, mapping in zones.items():
+            prefix = f"{entry.entry_id}_{zone_id}_"
+            if unique_id.startswith(prefix):
+                mapping[unique_id[len(prefix) :]] = item.entity_id
+                break
+    return home, zones
+
+
+def _describe(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    devices = dr.async_get(hass)
+    home_entities, zone_entities = _entities(er.async_get(hass), entry)
+    unit = entry.data[CONF_UNIT]
+    home = home_settings(entry.options, unit)
+    home_device = devices.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    zones = []
+    for zone_id, subentry in entry.subentries.items():
+        if subentry.subentry_type != SUBENTRY_ZONE:
+            continue
+        device = devices.async_get_device(
+            identifiers={(DOMAIN, f"{entry.entry_id}_{zone_id}")}
+        )
+        zones.append(
+            {
+                "zone_id": zone_id,
+                "title": subentry.title,
+                "data": dict(subentry.data),
+                "effective": _json_comfort(
+                    zone_settings(home, subentry.data.get(CONF_OVERRIDES) or {})
+                ),
+                "device_id": None if device is None else device.id,
+                "entities": zone_entities.get(zone_id, {}),
+            }
+        )
+    return {
+        "entry_id": entry.entry_id,
+        "title": entry.title,
+        "unit": unit,
+        "home": dict(entry.options),
+        "home_device_id": None if home_device is None else home_device.id,
+        "home_entities": home_entities,
+        "zones": zones,
+    }
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "comfort_optimizer/get",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_get(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The homes with their zones and entity ids (any user)."""
+    try:
+        if (entry_id := msg.get("entry_id")) is not None:
+            entries = [_entry(hass, entry_id)]
+        else:
+            entries = hass.config_entries.async_entries(DOMAIN)
+    except _Rejected as err:
+        _send_rejected(connection, msg["id"], err)
+        return
+    connection.send_result(
+        msg["id"], {"entries": [_describe(hass, entry) for entry in entries]}
+    )
+
+
+def _live_error(err: ServiceValidationError) -> _Rejected:
+    placeholders = err.translation_placeholders
+    return _Rejected(err.translation_key or "comfort_invalid", "invalid", placeholders)
+
+
+def _fire_lovelace_updated(hass: HomeAssistant) -> None:
+    hass.bus.async_fire(EVENT_LOVELACE_UPDATED, {"url_path": None})
+
+
+def _clean_home_value(key: str, value: Any) -> Any:
+    """`value` as the stored home form has it: a blank single value is None."""
+    if key in _HOME_KEPT:
+        return value
+    if isinstance(value, list):
+        return list(value)
+    return value if is_set(value) else None
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "comfort_optimizer/update_home",
+        vol.Required("entry_id"): str,
+        vol.Required("values"): {vol.In(_HOME_FIELDS): object},
+    }
+)
+@websocket_api.async_response
+async def ws_update_home(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change the home's settings: comfort values live, the rest with a reload."""
+    try:
+        await _update_home(hass, _entry(hass, msg["entry_id"]), msg["values"])
+    except _Rejected as err:
+        _send_rejected(connection, msg["id"], err)
+        return
+    except (TypeError, ValueError, AttributeError):
+        _bad_value(connection, msg["id"])
+        return
+    connection.send_result(msg["id"])
+
+
+async def _update_home(
+    hass: HomeAssistant, entry: ConfigEntry, values: dict[str, Any]
+) -> None:
+    flags = {k: values[k] for k in (CONF_WINDOW_SUGGESTIONS,) if k in values}
+    comfort = {k: v for k, v in values.items() if k in COMFORT_FIELDS}
+    structural = {k: _clean_home_value(k, v) for k, v in values.items() if k in HOME_KEYS}
+    unit = entry.data[CONF_UNIT]
+
+    if not structural:
+        try:
+            if comfort:
+                await async_set_home_values(hass, entry, comfort)
+            if flags:
+                await async_set_home_flags(hass, entry, flags)
+        except ServiceValidationError as err:
+            raise _live_error(err) from None
+        return
+
+    stored = {**empty_home(), **entry.options}
+    home = {**stored, **structural, **comfort_from_input(comfort)}
+    for key in HOME_KEYS:
+        if isinstance(home[key], list):
+            home[key] = list(home[key])
+    if not isinstance(home[CONF_WEATHER], str):
+        raise _Rejected("entity_not_found")
+    errors = validate_home(
+        hass,
+        unit,
+        home,
+        check_price_sensor=(
+            home[CONF_PRICE_MODE] != stored[CONF_PRICE_MODE]
+            or home[CONF_PRICE_SENSOR] != stored[CONF_PRICE_SENSOR]
+        ),
+    )
+    if not errors and (
+        home[CONF_PRICE_MODE] == PRICE_MODE_SCHEDULE and not home[CONF_RATE_PERIODS]
+    ):
+        errors["base"] = "rate_periods_required"
+    if errors:
+        raise _Rejected(next(iter(errors.values())))
+    if (title := zone_with_invalid_overrides(entry, home, unit)) is not None:
+        raise _Rejected("zone_overrides_invalid", placeholders={"zone": title})
+    options = {
+        **entry.options,
+        **structural,
+        **comfort_from_input(comfort),
+        **{k: bool(v) for k, v in flags.items()},
+    }
+    hass.config_entries.async_update_entry(entry, options=options)
+    _fire_lovelace_updated(hass)
+
+
+def _split_zone(data: dict[str, Any]) -> tuple[dict, dict, dict]:
+    """The structural keys, the comfort overrides (None clears) and the flags."""
+    structural = {k: v for k, v in data.items() if k in ZONE_KEYS}
+    comfort = {k: v for k, v in data.items() if k in COMFORT_FIELDS}
+    flags = {k: v for k, v in data.items() if k == CONF_COMFORT_ALERTS}
+    if CONF_NAME in structural and isinstance(structural[CONF_NAME], str):
+        structural[CONF_NAME] = structural[CONF_NAME].strip()
+    for key, value in list(structural.items()):
+        if isinstance(value, str) and key != CONF_NAME and not value:
+            structural[key] = None
+    return structural, comfort, flags
+
+
+def _validate_zone(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    zone: dict[str, Any],
+    own_id: str | None,
+) -> None:
+    unit = entry.data[CONF_UNIT]
+    if not isinstance(zone[CONF_CLIMATE], str):
+        raise _Rejected("entity_not_found")
+    errors = validate_zone(hass, unit, zone, entry, own_id)
+    if errors:
+        raise _Rejected(next(iter(errors.values())))
+    try:
+        zone_settings(home_settings(entry.options, unit), zone[CONF_OVERRIDES])
+    except ValueError:
+        raise _Rejected("comfort_invalid") from None
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "comfort_optimizer/add_zone",
+        vol.Required("entry_id"): str,
+        vol.Required("data"): {vol.In(_ZONE_FIELDS): object},
+    }
+)
+@websocket_api.async_response
+async def ws_add_zone(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add a zone to the home."""
+    try:
+        entry = _entry(hass, msg["entry_id"])
+        structural, comfort, flags = _split_zone(msg["data"])
+        zone = {
+            **dict.fromkeys(ZONE_KEYS),
+            **_zone_defaults(entry.data[CONF_UNIT]),
+            **structural,
+        }
+        for key in _ZONE_LISTS:
+            zone[key] = list(zone[key] or [])
+        zone[CONF_NAME] = zone[CONF_NAME] or ""
+        zone[CONF_OVERRIDES] = comfort_from_input(comfort)
+        _validate_zone(hass, entry, zone, None)
+        if flags:
+            zone.update({k: bool(v) for k, v in flags.items()})
+    except _Rejected as err:
+        _send_rejected(connection, msg["id"], err)
+        return
+    except (TypeError, ValueError, AttributeError):
+        _bad_value(connection, msg["id"])
+        return
+    subentry = ConfigSubentry(
+        data=zone, subentry_type=SUBENTRY_ZONE, title=zone[CONF_NAME], unique_id=None
+    )
+    hass.config_entries.async_add_subentry(entry, subentry)
+    _fire_lovelace_updated(hass)
+    connection.send_result(msg["id"], {"zone_id": subentry.subentry_id})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "comfort_optimizer/update_zone",
+        vol.Required("entry_id"): str,
+        vol.Required("zone_id"): str,
+        vol.Required("data"): {vol.In(_ZONE_FIELDS): object},
+    }
+)
+@websocket_api.async_response
+async def ws_update_zone(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change a zone: comfort overrides live, the rest with a reload."""
+    try:
+        entry = _entry(hass, msg["entry_id"])
+        subentry = _zone(entry, msg["zone_id"])
+        structural, comfort, flags = _split_zone(msg["data"])
+        if not structural:
+            try:
+                if comfort:
+                    await async_set_zone_values(hass, entry, subentry.subentry_id, comfort)
+                if flags:
+                    await async_set_zone_flags(hass, entry, subentry.subentry_id, flags)
+            except ServiceValidationError as err:
+                raise _live_error(err) from None
+            connection.send_result(msg["id"])
+            return
+        overrides = dict(subentry.data.get(CONF_OVERRIDES) or {})
+        for name, value in comfort.items():
+            if value is None:
+                overrides.pop(name, None)
+            else:
+                overrides.update(comfort_from_input({name: value}))
+        zone = {
+            **subentry.data,
+            **structural,
+            CONF_OVERRIDES: overrides,
+            **{k: bool(v) for k, v in flags.items()},
+        }
+        _validate_zone(hass, entry, zone, subentry.subentry_id)
+    except _Rejected as err:
+        _send_rejected(connection, msg["id"], err)
+        return
+    except (TypeError, ValueError, AttributeError):
+        _bad_value(connection, msg["id"])
+        return
+    hass.config_entries.async_update_subentry(
+        entry, subentry, title=zone[CONF_NAME], data=zone
+    )
+    _fire_lovelace_updated(hass)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "comfort_optimizer/remove_zone",
+        vol.Required("entry_id"): str,
+        vol.Required("zone_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_remove_zone(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove a zone from the home."""
+    try:
+        entry = _entry(hass, msg["entry_id"])
+        _zone(entry, msg["zone_id"])
+    except _Rejected as err:
+        _send_rejected(connection, msg["id"], err)
+        return
+    hass.config_entries.async_remove_subentry(entry, msg["zone_id"])
+    _fire_lovelace_updated(hass)
+    connection.send_result(msg["id"])

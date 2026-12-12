@@ -4,7 +4,7 @@
   "after_dependencies": ["logbook", "recorder"],
   "codeowners": ["@zybron"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["websocket_api"],
   "documentation": "https://github.com/zybron/ha-comfort-optimizer",
   "integration_type": "hub",
   "iot_class": "calculated",

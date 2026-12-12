@@ -5,11 +5,13 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.typing import ConfigType
 
 from .coordinator import HomeCoordinator
 from .entity import async_register_home_device
 from .notices import EVENT_NOTIFICATION_ACTION, HomeNotifier, action_listener
 from .store import async_remove_home_stores
+from .websocket import async_register_websocket_commands
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -21,6 +23,12 @@ PLATFORMS: list[Platform] = [
 ]
 
 type ComfortConfigEntry = ConfigEntry[HomeCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the websocket commands (once; the homes are set up per entry)."""
+    async_register_websocket_commands(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ComfortConfigEntry) -> bool:

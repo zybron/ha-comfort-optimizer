@@ -113,6 +113,20 @@ _ZONE_ADVANCED_KEYS = (
     CONF_STALE_MIN,
 )
 
+# Every key of a stored home (without the rate periods, which only their own
+# dialog edits) and of a stored zone (without its overrides).
+HOME_KEYS = (*_HOME_SINGLE_KEYS, *_HOME_LIST_KEYS, CONF_PRICE_MODE, CONF_NOTIFY_MODE)
+ZONE_KEYS = (
+    CONF_NAME,
+    CONF_CLIMATE,
+    CONF_TEMP_COMBINE,
+    CONF_BEDROOM,
+    CONF_MIN_GAP,
+    *_ZONE_SINGLE_KEYS,
+    *_ZONE_LIST_KEYS,
+    *_ZONE_ADVANCED_KEYS,
+)
+
 
 def is_set(value: Any) -> bool:
     """Whether a form value is filled in (not None, empty list or "")."""
