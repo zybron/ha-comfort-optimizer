@@ -462,6 +462,9 @@
       "reset_learning": {
         "name": "Reset learning"
       },
+      "relearn_baseline": {
+        "name": "Re-learn baseline"
+      },
       "reset_overrides": {
         "name": "Reset to home values"
       }
@@ -489,6 +492,9 @@
     "sensor": {
       "cost_today": {
         "name": "Cost today"
+      },
+      "saved_today": {
+        "name": "Est. saved"
       },
       "minutes_outside_today": {
         "name": "Minutes outside today"

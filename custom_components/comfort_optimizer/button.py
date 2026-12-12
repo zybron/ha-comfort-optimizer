@@ -1,4 +1,4 @@
-"""Buttons of each zone: resume (end a manual-change pause or a hand-set off), reset learning and reset to home values."""
+"""Buttons of each zone: resume (end a manual-change pause or a hand-set off), reset learning, re-learn the baseline and reset to home values."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ async def async_setup_entry(
             [
                 ResumeButton(coordinator, zone_id),
                 ResetLearningButton(coordinator, zone_id),
+                RelearnBaselineButton(coordinator, zone_id),
                 ResetOverridesButton(coordinator, zone_id),
             ],
             config_subentry_id=zone_id,
@@ -52,6 +53,17 @@ class ResetLearningButton(ComfortControl, ButtonEntity):
     async def async_press(self) -> None:
         if (zone := self.zone) is not None:
             await zone.async_reset_learning()
+
+
+class RelearnBaselineButton(ComfortControl, ButtonEntity):
+    """Learns the baseline of Est. saved again from the thermostat's history."""
+
+    def __init__(self, coordinator: HomeCoordinator, zone_id: str) -> None:
+        super().__init__(coordinator, "relearn_baseline", zone_id)
+
+    async def async_press(self) -> None:
+        if (zone := self.zone) is not None:
+            await zone.async_relearn_baseline()
 
 
 class ResetOverridesButton(ComfortControl, ButtonEntity):

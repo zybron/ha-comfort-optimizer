@@ -95,6 +95,7 @@ ZONE_ENTITIES = {
     "sensor.whole_house_minutes_outside_month": "minutes_outside_month",
     "button.whole_house_resume": "resume",
     "button.whole_house_reset_learning": "reset_learning",
+    "button.whole_house_re_learn_baseline": "relearn_baseline",
     "switch.whole_house_shadow_mode": "shadow_mode",
     "switch.whole_house_comfort_alerts": "comfort_alerts",
     "number.whole_house_max_temperature": "max_temp",
@@ -106,6 +107,11 @@ ZONE_ENTITIES = {
     "time.whole_house_sleep_start": "sleep_start",
     "time.whole_house_sleep_end": "sleep_end",
     "button.whole_house_reset_to_home_values": "reset_overrides",
+}
+# Est. saved is unavailable until the zone has a baseline (see test_baseline_ha).
+SAVED_ENTITIES = {
+    "sensor.comfort_optimizer_est_saved": "home",
+    "sensor.whole_house_est_saved": "zone",
 }
 STATUS = "sensor.whole_house_status"
 SHADOW = "switch.whole_house_shadow_mode"
@@ -199,6 +205,8 @@ async def test_entities_exist_with_their_ids_and_devices(
         assert reg.device_id == home.id
         assert reg.config_subentry_id is None
         assert state_of(hass, entity_id).state != STATE_UNAVAILABLE
+    for entity_id in SAVED_ENTITIES:
+        assert state_of(hass, entity_id).state == STATE_UNAVAILABLE
     for entity_id, key in ZONE_ENTITIES.items():
         reg = registry.async_get(entity_id)
         assert reg is not None, entity_id
@@ -209,7 +217,7 @@ async def test_entities_exist_with_their_ids_and_devices(
         assert state_of(hass, entity_id).state != STATE_UNAVAILABLE
     assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == len(
         HOME_ENTITIES
-    ) + len(ZONE_ENTITIES)
+    ) + len(ZONE_ENTITIES) + len(SAVED_ENTITIES)
 
 
 async def test_new_zone_shadow_switch_is_on_and_toggles(
@@ -636,7 +644,7 @@ async def test_removing_the_zone_removes_its_entities_and_device(
 
     assert devices.async_get_device_by_identifier(identifier, entry.entry_id) is None
     remaining = {e.entity_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
-    assert remaining == set(HOME_ENTITIES)
+    assert remaining == set(HOME_ENTITIES) | {"sensor.comfort_optimizer_est_saved"}
     for entity_id in ZONE_ENTITIES:
         assert hass.states.get(entity_id) is None
     assert devices.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)

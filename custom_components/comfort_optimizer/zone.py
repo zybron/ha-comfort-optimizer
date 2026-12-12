@@ -38,7 +38,7 @@ import logging
 from collections import deque
 from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
@@ -68,6 +68,13 @@ from .const import (
     DEFAULT_UNOCC_DELAY_MIN,
     DOMAIN,
     TITLE,
+)
+from .baseline import async_derive_baselines, window_before
+from .core.baseline import (
+    BaselineSchedule,
+    DehumSchedule,
+    baseline_dehum_step,
+    baseline_step,
 )
 from .core.clock import parse_utc
 from .core.comfort import limits_at
@@ -190,6 +197,19 @@ def error_text(err: BaseException) -> str:
     return ascii_text(f"{name}: {message}" if message else name)
 
 
+def _load_schedule[S: (BaselineSchedule, DehumSchedule)](
+    kind: type[S], raw: Any, zone_name: str
+) -> S | None:
+    """A stored baseline schedule; None if there is none or it is malformed."""
+    if raw is None:
+        return None
+    try:
+        return kind.from_dict(raw)
+    except ValueError as err:
+        _LOGGER.warning("Zone %s: ignoring the stored baseline: %s", zone_name, err)
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class HomeInputs:
     """The home-level inputs of one cycle, in the home unit.
@@ -224,7 +244,8 @@ class ZoneRuntime:
     Attributes read by entities: `status`, `plan`, `band`, `rh_pred`, `params`, `hparams`,
     `occupied`, `pause_until`, `shadow`, `t_in`, `rh_in`, `limits_now`,
     `last_error`, `comfort_at_risk`, `minutes_outside_today`, `seeding`,
-    `model_low_conf_reason`, `plan_history` (diagnostics).
+    `model_low_conf_reason`, `plan_history` (diagnostics), `baseline`,
+    `dehum_baseline`, `left_shadow_at` (Est. saved).
     """
 
     def __init__(
@@ -293,6 +314,18 @@ class ZoneRuntime:
         # When the climate entity was swapped (UTC), until SWAP_TRUST_SAMPLES
         # samples have been collected since; persisted.
         self.climate_swapped_at: datetime | None = None
+        # What the zone's own thermostat and dehumidifier used to do, learned
+        # from the recorder when the zone first left shadow mode (Est. saved);
+        # persisted. `left_shadow_at` (UTC) is the last time shadow turned off.
+        self.baseline: BaselineSchedule | None = None
+        self.dehum_baseline: DehumSchedule | None = None
+        self.left_shadow_at: datetime | None = None
+        # The baseline's simulated indoor temperature and RH, reset to the
+        # real ones at local midnight (and set from them on first use after a
+        # restart); memory only.
+        self.baseline_t: float | None = None
+        self.baseline_rh: float | None = None
+        self._baseline_day: date | None = None
         # The last PLAN_HISTORY plans, oldest first (memory only): t (UTC
         # ISO), mode, low, high, reason, feasible.
         self.plan_history: deque[dict[str, Any]] = deque(maxlen=PLAN_HISTORY)
@@ -363,6 +396,9 @@ class ZoneRuntime:
         climate = state.get("model_climate")
         self.model_climate = climate if isinstance(climate, str) else None
         self.climate_swapped_at = parse_utc(state.get("climate_swapped_at"))
+        self.left_shadow_at = parse_utc(state.get("left_shadow_at"))
+        self.baseline = _load_schedule(BaselineSchedule, state.get("baseline"), self.name)
+        self.dehum_baseline = _load_schedule(DehumSchedule, state.get("dehum_baseline"), self.name)
         await self._async_check_climate_swap()
 
     async def _async_check_climate_swap(self) -> None:
@@ -425,6 +461,13 @@ class ZoneRuntime:
             "model_climate": self.model_climate,
             "climate_swapped_at": (
                 None if self.climate_swapped_at is None else self.climate_swapped_at.isoformat()
+            ),
+            "left_shadow_at": (
+                None if self.left_shadow_at is None else self.left_shadow_at.isoformat()
+            ),
+            "baseline": None if self.baseline is None else self.baseline.to_dict(),
+            "dehum_baseline": (
+                None if self.dehum_baseline is None else self.dehum_baseline.to_dict()
             ),
         }
 
@@ -531,15 +574,52 @@ class ZoneRuntime:
         changed while in shadow, so the next write is urgent, manual changes
         are not judged until that cycle, and a cycle that does not act adopts
         the device's settings.
+
+        Every turn-off stores `left_shadow_at`; the first one for a zone with
+        no baseline also learns the baseline from the 28 days before now.
         """
         if not self.shadow and shadow:
             await self._shadow_release(self)
         if self.shadow and not shadow:
             self.mark_urgent()
+            self.left_shadow_at = dt_util.utcnow()
+            if self.baseline is None:
+                await self._async_learn_baseline(self.left_shadow_at)
         self.shadow = shadow
         self._shadow_logged = None
         await self.async_save_state()
         await self._request_refresh()
+
+    async def async_relearn_baseline(self) -> None:
+        """Learn the baseline again, from the 28 days before shadow mode was left.
+
+        Before now instead while the zone is in shadow or has never left it.
+        A history that cannot be read keeps the baseline there is.
+        """
+        end = dt_util.utcnow()
+        if not self.shadow and self.left_shadow_at is not None:
+            end = self.left_shadow_at
+        if await self._async_learn_baseline(end):
+            await self.async_save_state()
+            await self._request_refresh()
+
+    async def _async_learn_baseline(self, end: datetime) -> bool:
+        """Derive the baseline schedules from the 28 days before `end`; True if kept.
+
+        Never raises: a failure is logged and leaves the baseline as it was.
+        """
+        start, end = window_before(end)
+        try:
+            derived = await async_derive_baselines(
+                self._hass, self._home_cfg, self.cfg, self.settings, start, end
+            )
+        except Exception:  # noqa: BLE001 - the baseline never breaks the zone
+            _LOGGER.exception("Zone %s: could not learn the baseline", self.name)
+            return False
+        if derived is None:
+            return False
+        self.baseline, self.dehum_baseline = derived.thermostat, derived.dehum
+        return True
 
     # --- events ---
 
@@ -881,7 +961,8 @@ class ZoneRuntime:
     async def _async_append_samples(self, home: HomeInputs) -> None:
         """Sample the steps completed since the last sample; add their cost.
 
-        The cost counts the HVAC and the dehumidifier energy of each step.
+        The cost counts the HVAC and the dehumidifier energy of each step; each
+        step also advances the baseline (see `_add_baseline_cost`).
         """
         end = step_floor(home.now)
         start = self._sampled_until or end - STEP
@@ -900,10 +981,77 @@ class ZoneRuntime:
                 self.zone_id,
                 sample.e_dehum,
             )
+            self._add_baseline_cost(sample, home.price_at(sample.t))
         cutoff = home.now - SAMPLE_RETENTION
         self.samples = [s for s in self.samples if s.t >= cutoff]
         self._merge_samples(new)
         await self._store.async_save_samples(self.samples)
+
+    @property
+    def baseline_includes_dehum(self) -> bool:
+        """True when Est. saved counts the dehumidifier: it has a baseline schedule and a model.
+
+        Otherwise the dehumidifier is left out of the baseline and of the actual cost alike.
+        """
+        return (
+            self.dehumidifier is not None
+            and self.dehum_baseline is not None
+            and self.hparams is not None
+        )
+
+    def saved_today(self) -> float | None:
+        """What the zone saved today against its baseline; None without a baseline."""
+        if self.baseline is None:
+            return None
+        return self._monitor.zone_saved_today(self.zone_id, self.baseline_includes_dehum)
+
+    def _add_baseline_cost(self, sample: Sample, price: float) -> None:
+        """Run the baseline one step on the sampled step; add its cost if the step is today.
+
+        The baseline's own temperature (and RH) starts the local day at the
+        real ones and then follows its own simulation. Nothing runs without a
+        baseline or a thermal model. The baseline keeps running in shadow
+        mode, where it should sit near the actual cost.
+        """
+        if self.baseline is None or self.params is None:
+            return
+        local = dt_util.as_local(sample.t)
+        cell = (local.weekday() >= 5, local.hour)
+        if self.baseline_t is None or self._baseline_day != local.date():
+            self.baseline_t, self.baseline_rh = sample.t_in, sample.rh_in
+            self._baseline_day = local.date()
+        e_cool, e_heat, t_next = baseline_step(
+            self.params,
+            self.baseline_t,
+            sample.t_out,
+            self.baseline.cool[cell],
+            self.baseline.heat[cell],
+        )
+        e_dehum = 0.0
+        rh_next = self.baseline_rh
+        if self.baseline_includes_dehum:
+            assert self.dehum_baseline is not None
+            if self.baseline_rh is None:
+                self.baseline_rh = rh_next = sample.rh_in
+            if self.baseline_rh is not None:
+                try:
+                    e_dehum, rh_next = baseline_dehum_step(
+                        self.hparams,
+                        self.baseline_rh,
+                        self.baseline_t,
+                        sample.dew_out,
+                        e_cool,
+                        self.dehum_baseline.target[cell],
+                        self.dehum_baseline.on[cell],
+                        self._dehum_step_kwh(),
+                        self.unit,
+                    )
+                except ValueError as err:
+                    _LOGGER.debug("Zone %s: baseline RH step failed: %s", self.name, err)
+                    e_dehum, rh_next = 0.0, self.baseline_rh
+        self.baseline_t, self.baseline_rh = t_next, rh_next
+        if local.date() == dt_util.now().date():
+            self._monitor.add_baseline_cost(self.zone_id, (e_cool + e_heat + e_dehum) * price)
 
     def _update_occupancy(self, home: HomeInputs) -> bool:
         """Update the occupied flag; True if the zone just became occupied."""

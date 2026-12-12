@@ -195,6 +195,12 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
         return self.monitor.cost_today
 
     @property
+    def saved_today(self) -> float | None:
+        """The zones' Est. saved today, summed over the zones with a baseline; None if none has."""
+        saved = [s for z in self.zones.values() if (s := z.saved_today()) is not None]
+        return sum(saved) if saved else None
+
+    @property
     def sensors_mode(self) -> bool:
         """True when home window sensors, not the buttons, decide the window state.
 

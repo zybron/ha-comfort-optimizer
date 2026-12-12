@@ -108,6 +108,7 @@ def test_entity_names() -> None:
         "button": {
             "resume": "Resume",
             "reset_learning": "Reset learning",
+            "relearn_baseline": "Re-learn baseline",
             "reset_overrides": "Reset to home values",
         },
         "number": {
@@ -120,6 +121,7 @@ def test_entity_names() -> None:
         },
         "sensor": {
             "cost_today": "Cost today",
+            "saved_today": "Est. saved",
             "minutes_outside_today": "Minutes outside today",
             "minutes_outside_month": "Minutes outside month",
             "status": "Status",

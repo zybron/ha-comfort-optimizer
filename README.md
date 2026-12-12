@@ -439,6 +439,7 @@ below assume a zone named "Living room".
 | `switch.comfort_optimizer_windows_open` | The window state in button mode. Refuses changes in sensor mode. |
 | `binary_sensor.comfort_optimizer_windows_favorable` | On while opening the windows would help. Attribute `reason`. |
 | `sensor.comfort_optimizer_cost_today` | Estimated HVAC and dehumidifier cost today, in Home Assistant's currency, from each zone's measured or estimated energy and the price in force at the start of each 15-minute step. Resets at local midnight. Attribute `price_fallback`: true while the plan borrows prices (see Price sources). |
+| `sensor.comfort_optimizer_est_saved` | Est. saved today: the sum of the zones' Est. saved, over the zones that have a baseline. Unavailable while none has. |
 | `sensor.comfort_optimizer_minutes_outside_today` | Minutes outside the comfort limits today, summed over the zones. |
 | `sensor.comfort_optimizer_minutes_outside_month` | The same for this month. |
 
@@ -451,11 +452,35 @@ below assume a zone named "Living room".
 | `sensor.living_room_target_high` | The high end, including any humidity adjustment. |
 | `sensor.living_room_reason` | The plan's reason in plain text, for example "holding comfort range". Ends in " (prices estimated)" while the plan borrows prices (see Price sources). |
 | `sensor.living_room_model_error` | The thermal model's 4-hour-ahead prediction error (a temperature difference). Diagnostic. |
+| `sensor.living_room_est_saved` | Est. saved today: what the zone's own thermostat (and dehumidifier) would have cost minus what the zone actually cost, in Home Assistant's currency (see Est. saved). Unavailable until the zone has a baseline. |
 | `sensor.living_room_minutes_outside_today` | Minutes outside the zone's limits today. |
 | `sensor.living_room_minutes_outside_month` | The same for this month. |
 | `button.living_room_resume` | Ends a manual-change pause now, or a hold on a thermostat turned off by hand (the plan is written at once, which turns it on). |
 | `button.living_room_reset_learning` | Forgets the zone's samples and learned models. |
+| `button.living_room_re_learn_baseline` | Learns the zone's baseline again (see Est. saved). |
 | `switch.living_room_shadow_mode` | Plan and log without writing. On for a new zone. Turning it on writes the zone's safe band once (not while the windows are open, the zone is paused for a manual change, or the home is disabled or hands-off), so no pre-cool or coast setting is left behind. |
+
+**Est. saved.** The baseline is what the zone did before the optimizer: the
+thermostat's cool and heat setpoints (and the dehumidifier's target and on/off)
+for each hour of a weekday and of a weekend day, taken as the usual value of the
+last 28 days of the recorder's history of those devices. It is learned once,
+when the zone's Shadow mode is first turned off (28 days ending then), and again
+by the Re-learn baseline button, from the 28 days ending when Shadow mode was
+last turned off (or now, while the zone is in Shadow mode). If the history
+cannot be read the zone works as before without a baseline, and the next
+turn-off of Shadow mode tries again. At every 15-minute step the optimizer
+simulates that schedule with the zone's learned models: its own indoor
+temperature (and humidity), restarted from the real ones at local midnight,
+and the energy it would have used at the price in force. Est. saved is that
+cost minus the zone's actual cost today. The attributes give the learned
+`schedule`, `cool_fallback` and `heat_fallback` (no history for that mode, so
+the comfort limit stands in), the history window (`source_start`,
+`source_end`), `left_shadow_at`, and `dehumidifier_included`. A zone without a
+dehumidifier, without a learned dehumidifier schedule or without a fitted
+humidity model leaves the dehumidifier out of both sides (the attribute is
+false). The sensor also runs while the zone is in Shadow mode, where the
+optimizer changes nothing: it then compares the model with reality and should
+sit near 0, which makes it a sanity check on the model.
 
 **Status values**, highest priority first:
 
