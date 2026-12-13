@@ -64,4 +64,46 @@ describe('card data loading', () => {
         await settle(el);
         expect(title(el)).toBe('Second');
     });
+
+    it('a failed refresh keeps the last values with a notice, cleared by the next load', async () => {
+        const { hass, callWS } = stubHass([home()]);
+        const el = await mount<HomeCard>(HomeCard, TAG, { entry_id: 'e1' }, hass);
+        const notice = () => el.shadowRoot!.querySelector('.stale');
+        expect(notice()).toBeNull();
+        callWS.mockRejectedValueOnce(new Error('connection lost'));
+        refresh({});
+        await settle(el);
+        expect(title(el)).toBe('Home');
+        expect(notice()!.textContent).toBe('Could not refresh; showing the last values');
+        callWS.mockResolvedValue({ entries: [home({ title: 'Renamed' })] } as GetResponse);
+        refresh({});
+        await settle(el);
+        expect(title(el)).toBe('Renamed');
+        expect(notice()).toBeNull();
+    });
+
+    it('a refresh before the first load completes ends with the newest data', async () => {
+        const { hass, callWS } = stubHass([home()]);
+        const pending: Array<(value: unknown) => void> = [];
+        callWS.mockImplementation(() => new Promise((resolve) => pending.push(resolve)));
+        if (!customElements.get(TAG)) {
+            customElements.define(TAG, HomeCard);
+        }
+        const el = document.createElement(TAG) as HomeCard;
+        el.setConfig({ entry_id: 'e1' });
+        el.hass = hass;
+        document.body.append(el);
+        await settle(el);
+        expect(callWS).toHaveBeenCalledTimes(1);
+        refresh({ entry_id: 'e1' });
+        await settle(el);
+        expect(callWS).toHaveBeenCalledTimes(2);
+        // The refresh's answer comes first; the first load's (older) one must not win.
+        pending[1]({ entries: [home({ title: 'Newer' })] });
+        await settle(el);
+        pending[0]({ entries: [home({ title: 'Older' })] });
+        await settle(el);
+        expect(title(el)).toBe('Newer');
+        expect(callWS).toHaveBeenCalledTimes(2);
+    });
 });

@@ -78,7 +78,7 @@ export class HomeCard extends ComfortCard {
                 <div class="grid2">${quiet('Quiet from', e.quiet_start)}${quiet('Quiet until', e.quiet_end)}</div>
                 <div class="sect">Home comfort defaults</div>
                 ${renderValueGrid(this.comfortCells(e, () => this._edit('comfort')))}
-                ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
+                ${this.notices()}
             </div>
         `;
     }

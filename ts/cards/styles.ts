@@ -91,6 +91,7 @@ export const cardStyles = css`
     }
     .nrow:first-of-type { border-top: none; }
     .error { margin-top: 8px; font-size: 12px; color: var(--error-color); }
+    .stale { margin-top: 8px; }
     .message { padding: 8px 0; color: var(--secondary-text-color); font-size: 14px; }
     .menu {
         position: absolute; right: 14px; top: 46px; z-index: 2; min-width: 180px; padding: 4px 0;

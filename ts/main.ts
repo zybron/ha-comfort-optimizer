@@ -1,4 +1,5 @@
 import { CARDS } from './cards/index';
+import { installSheetHost } from './sheets/host';
 import { ComfortOptimizerDashboardStrategy } from './strategy';
 
 declare global {
@@ -41,4 +42,11 @@ if (!window.customStrategies.some((strategy) => strategy.type === STRATEGY_TYPE)
         strategyType: 'dashboard',
         type: STRATEGY_TYPE
     });
+}
+
+// The edit and add-zone sheets open from one host element on the page.
+if (document.body) {
+    installSheetHost();
+} else {
+    document.addEventListener('DOMContentLoaded', () => installSheetHost(), { once: true });
 }

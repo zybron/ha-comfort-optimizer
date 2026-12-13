@@ -55,7 +55,10 @@ export interface EntityState {
 }
 
 export interface HomeAssistant {
+    language?: string;
     user?: { is_admin?: boolean };
+    /** Services by domain (the sheets offer the notify services). */
+    services?: Record<string, Record<string, unknown> | undefined>;
     states?: Record<string, EntityState | undefined>;
     callWS<T>(msg: Record<string, unknown>): Promise<T>;
     callService?(

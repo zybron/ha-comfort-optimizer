@@ -156,7 +156,7 @@ export class ZoneCard extends ComfortCard {
                 <div style="margin-top:6px;">
                     ${this.switchRow('Comfort alerts', 'comfort_alerts', e.comfort_alerts)}
                 </div>
-                ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
+                ${this.notices()}
                 <div class="stat">
                     ${tile('Cost today', moneyText(hass, e.cost_today))}
                     ${tile('Est. saved', moneyText(hass, e.saved_today), true)}

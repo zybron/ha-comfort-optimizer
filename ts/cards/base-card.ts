@@ -1,6 +1,7 @@
 import { LitElement, PropertyValues, TemplateResult, html, nothing } from 'lit';
 
 import { getHomes } from '../api';
+import { noteHass } from '../sheets/host';
 import { EVENT_REFRESH, HomeAssistant, HomeInfo, RefreshEventDetail, isHome } from '../types';
 import { renderSwitch } from './parts/switch';
 import { Cell, nextValue } from './parts/value-grid';
@@ -32,6 +33,7 @@ export abstract class ComfortCard extends LitElement {
         _status: { state: true },
         _pending: { state: true },
         _error: { state: true },
+        _stale: { state: true },
         _menu: { state: true }
     };
 
@@ -41,6 +43,8 @@ export abstract class ComfortCard extends LitElement {
     protected _status: 'loading' | 'ready' | 'failed' | 'invalid' = 'loading';
     protected _pending: ReadonlySet<string> = new Set();
     protected _error = '';
+    /** A refetch failed: the values shown are the last ones loaded. */
+    protected _stale = false;
     protected _menu = false;
     /** The config a load was started for, and a counter that drops stale answers. */
     private _requested?: CardConfig;
@@ -84,6 +88,24 @@ export abstract class ComfortCard extends LitElement {
         return this.hass?.user?.is_admin === true;
     }
 
+    protected updated(changed: PropertyValues): void {
+        super.updated(changed);
+        if (changed.has('hass') && this.hass) {
+            // Keeps an open edit sheet on the current hass.
+            noteHass(this.hass);
+        }
+    }
+
+    /** The inline error of a failed call, and the notice of a failed refresh. */
+    protected notices() {
+        return html`
+            ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
+            ${this._stale
+                ? html`<div class="muted stale" role="status">Could not refresh; showing the last values</div>`
+                : nothing}
+        `;
+    }
+
     protected willUpdate(changed: PropertyValues): void {
         if (
             this.hass && this._config && this._status === 'loading' &&
@@ -115,12 +137,18 @@ export abstract class ComfortCard extends LitElement {
             if (entry !== undefined && isHome(entry)) {
                 this._entry = entry;
                 this._status = 'ready';
+                this._stale = false;
             } else {
                 this._status = 'invalid';
             }
         } catch {
-            if (seq === this._seq && this._entry === undefined) {
+            if (seq !== this._seq) {
+                return;
+            }
+            if (this._entry === undefined) {
                 this._status = 'failed';
+            } else {
+                this._stale = true;
             }
         }
     }
