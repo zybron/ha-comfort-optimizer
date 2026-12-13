@@ -56,7 +56,8 @@ export abstract class SheetForm extends LitElement {
         _errors: { state: true },
         _banner: { state: true },
         _notice: { state: true },
-        _pending: { state: true }
+        _pending: { state: true },
+        _discard: { state: true }
     };
 
     hass?: HomeAssistant;
@@ -69,6 +70,10 @@ export abstract class SheetForm extends LitElement {
     protected _banner = '';
     protected _notice = '';
     protected _pending = false;
+    /** Asking whether to discard unsaved changes. */
+    protected _discard = false;
+    /** The form as it was loaded (see `markClean`). */
+    private _clean = '';
     /** Set synchronously, so that a second click before the re-render is refused. */
     private _busy = false;
 
@@ -87,8 +92,60 @@ export abstract class SheetForm extends LitElement {
         this._values = { ...this._values, [key]: value };
     }
 
+    /** Close the sheet (the host removes it), whatever was changed. */
     protected close(): void {
         this.dispatchEvent(new CustomEvent(EVENT_SHEET_CLOSE, { bubbles: true, composed: true }));
+    }
+
+    /** What the user can change; compared with the loaded form for `dirty`. */
+    protected formState(): unknown {
+        return this._values;
+    }
+
+    /** Note the form as loaded: changes from here on are unsaved. */
+    protected markClean(): void {
+        this._clean = JSON.stringify(this.formState());
+    }
+
+    protected get dirty(): boolean {
+        return JSON.stringify(this.formState()) !== this._clean;
+    }
+
+    /** Cancel, Escape, the backdrop or the close button: ask first if anything changed. */
+    protected requestClose(): void {
+        if (this._pending || this._discard) {
+            return;
+        }
+        if (this.dirty) {
+            this._discard = true;
+        } else {
+            this.close();
+        }
+    }
+
+    /**
+     * The sheet around a form. Its own close requests come here first (and
+     * the sheet ignores them while a save is pending).
+     */
+    protected frame(heading: string, body: unknown, footer: unknown) {
+        return html`<comfort-optimizer-sheet .heading=${heading} ?busy=${this._pending}
+            @sheet-close=${(e: Event) => {
+                e.stopPropagation();
+                this.requestClose();
+            }}>
+            <span slot="heading">${heading}</span>
+            ${this.banners()}
+            ${body}
+            ${this._discard
+                ? html`<div slot="footer">
+                      <div class="confirm discard" role="alert">Discard changes?</div>
+                      <div class="btns"><span class="end">
+                          ${this.button('Keep editing', 'ghost', () => (this._discard = false))}
+                          ${this.button('Discard', 'danger solid', () => this.close())}
+                      </span></div>
+                  </div>`
+                : footer}
+        </comfort-optimizer-sheet>`;
     }
 
     /**

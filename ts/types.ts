@@ -26,6 +26,8 @@ export interface HomeInfo {
     home_device_id: string | null;
     home_entities: EntityMap;
     zones: ZoneInfo[];
+    /** A new zone's settings (validation.zone_defaults, without overrides). */
+    zone_defaults: Record<string, unknown>;
 }
 
 /** A home whose settings failed to load: it has no home or zones. */

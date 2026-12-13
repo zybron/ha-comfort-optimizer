@@ -41,6 +41,18 @@ export function sheetHome(): HomeInfo {
         },
         home_device_id: 'd0',
         home_entities: {},
+        // As the backend's zone_defaults, but recovery_min differs to show it is used.
+        zone_defaults: {
+            temp_combine: 'mean',
+            bedroom: false,
+            min_gap: 2,
+            write_min_change: 1,
+            write_min_interval_min: 30,
+            manual_pause_h: 3,
+            unocc_delay_min: 30,
+            recovery_min: 25,
+            stale_min: 60
+        },
         zones: [
             {
                 zone_id: 'z1',

@@ -117,4 +117,28 @@ describe('sheet host', () => {
         expect(host.shadowRoot!.textContent).toContain('This zone was not found');
         done();
     });
+
+    it('Escape during a pending save keeps the sheet; the refresh follows the save', async () => {
+        const { host, fire, sheet, refreshes, answers, done } = setup();
+        let finish: (value: unknown) => void = () => undefined;
+        answers['comfort_optimizer/update_zone'] = () => new Promise((resolve) => (finish = resolve));
+        fire(EVENT_EDIT, { entry_id: 'e1', zone_id: 'z1' });
+        await flush(host);
+        const zone = sheet()!;
+        await flush(zone);
+        const name = zone.shadowRoot!.querySelector('[data-field="name"] input') as HTMLInputElement;
+        name.value = 'Upstairs';
+        name.dispatchEvent(new Event('input'));
+        button(zone, 'Save').click();
+        await flush(zone);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await flush(host);
+        expect(sheet()).toBe(zone);
+        finish(null);
+        await flush(zone);
+        await flush(host);
+        expect(refreshes).toEqual([{ entry_id: 'e1' }]);
+        expect(sheet()).toBeNull();
+        done();
+    });
 });

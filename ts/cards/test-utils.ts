@@ -50,6 +50,7 @@ export function home(overrides: Partial<HomeInfo> = {}): HomeInfo {
         home: { weather: 'weather.outside', price_mode: 'sensor', notify_script: 'script.notify_people' },
         home_device_id: 'd0',
         home_entities: { ...HOME_ENTITIES },
+        zone_defaults: {},
         zones: [
             {
                 zone_id: 'z1',

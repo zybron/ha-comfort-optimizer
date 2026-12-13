@@ -199,6 +199,7 @@ describe('zone sheet', () => {
         expect(saved).toEqual([{ entry_id: 'e1' }]);
     });
 
+    // The devices start from the get reply's zone_defaults (recovery_min 25 there).
     it('add zone two steps then add_zone', async () => {
         const { el, calls, saved } = await openZone(null);
         expect(text(el)).toContain('New zone: devices');
@@ -238,7 +239,7 @@ describe('zone sheet', () => {
                     write_min_interval_min: 30,
                     manual_pause_h: 3,
                     unocc_delay_min: 30,
-                    recovery_min: 20,
+                    recovery_min: 25,
                     stale_min: 60,
                     humidity_goal: 50
                 }
@@ -260,5 +261,84 @@ describe('zone sheet', () => {
         expect(field(el, 'climate').querySelector('.ferr')!.textContent).toBe(
             'This climate entity can neither heat nor cool.'
         );
+    });
+
+    const closes = (el: Element) => {
+        let count = 0;
+        el.addEventListener('sheet-close', () => count++);
+        return () => count;
+    };
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+    it('a clean form closes at once', async () => {
+        const { el } = await openZone();
+        const closed = closes(el);
+        escape();
+        await flush(el);
+        expect(closed()).toBe(1);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+    });
+
+    it('unsaved changes ask before they are discarded', async () => {
+        const { el } = await openZone();
+        const closed = closes(el);
+        typeInto(el, 'name', 'Upstairs');
+        await flush(el);
+        escape();
+        await flush(el);
+        expect(closed()).toBe(0);
+        expect(el.shadowRoot!.querySelector('.discard')!.textContent).toContain('Discard changes?');
+        button(el, 'Keep editing').click();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+        expect((field(el, 'name').querySelector('input') as HTMLInputElement).value).toBe('Upstairs');
+        // The backdrop asks too; Discard then closes.
+        const sheet = el.shadowRoot!.querySelector('comfort-optimizer-sheet')!;
+        (sheet.shadowRoot!.querySelector('.backdrop') as HTMLElement).click();
+        await flush(el);
+        button(el, 'Discard').click();
+        await flush(el);
+        expect(closed()).toBe(1);
+    });
+
+    it('a changed override and Cancel of a new zone also ask', async () => {
+        const { el } = await openZone();
+        const closed = closes(el);
+        link(el, 'max_temp', 'override').click();
+        await flush(el);
+        escape();
+        await flush(el);
+        expect(closed()).toBe(0);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeTruthy();
+
+        const add = await openZone(null);
+        const addClosed = closes(add.el);
+        typeInto(add.el, 'name', 'Attic');
+        await flush(add.el);
+        button(add.el, 'Cancel').click();
+        await flush(add.el);
+        expect(addClosed()).toBe(0);
+        expect(add.el.shadowRoot!.querySelector('.discard')).toBeTruthy();
+    });
+
+    it('nothing closes the sheet while a save is pending', async () => {
+        const { el, answers } = await openZone();
+        const closed = closes(el);
+        let finish: (value: unknown) => void = () => undefined;
+        answers['comfort_optimizer/update_zone'] = () => new Promise((resolve) => (finish = resolve));
+        typeInto(el, 'name', 'Upstairs');
+        button(el, 'Save').click();
+        await flush(el);
+        const sheet = el.shadowRoot!.querySelector('comfort-optimizer-sheet')!;
+        const close = sheet.shadowRoot!.querySelector('button[aria-label=Close]') as HTMLButtonElement;
+        expect(close.disabled).toBe(true);
+        escape();
+        (sheet.shadowRoot!.querySelector('.backdrop') as HTMLElement).click();
+        await flush(el);
+        expect(closed()).toBe(0);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+        finish(null);
+        await flush(el);
+        expect(close.disabled).toBe(false);
     });
 });

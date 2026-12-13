@@ -10,6 +10,7 @@ const HOME: EntryInfo = {
     home: {},
     home_device_id: 'd0',
     home_entities: {},
+    zone_defaults: {},
     zones: [
         { zone_id: 'z1', title: 'Main', data: {}, effective: {}, device_id: null, entities: {} },
         { zone_id: 'z2', title: 'Upstairs', data: {}, effective: {}, device_id: null, entities: {} }

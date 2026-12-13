@@ -3,7 +3,8 @@
 Commands (all need an administrator, except `get`):
 
 * `comfort_optimizer/get` `{entry_id?}`: the homes, their zones, their
-  effective comfort settings and the entity ids of their entities.
+  effective comfort settings, the entity ids of their entities and the
+  defaults of a new zone (`zone_defaults`).
 * `comfort_optimizer/update_home` `{entry_id, values}`
 * `comfort_optimizer/add_zone` `{entry_id, data}`
 * `comfort_optimizer/update_zone` `{entry_id, zone_id, data}`
@@ -233,6 +234,12 @@ def _describe(hass: HomeAssistant, entry: ConfigEntry, admin: bool) -> dict[str,
         "home_device_id": None if home_device is None else home_device.id,
         "home_entities": home_entities,
         "zones": zones,
+        # A new zone's settings, so the add-zone sheet starts where the dialog does.
+        "zone_defaults": {
+            key: value
+            for key, value in zone_defaults(unit).items()
+            if key != CONF_OVERRIDES
+        },
     }
 
 

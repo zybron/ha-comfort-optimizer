@@ -39,6 +39,7 @@ export class HomeSheet extends SheetForm {
                 values[field.key] = inputValue(field, home[field.key]);
             }
             this._values = values;
+            this.markClean();
         }
     }
 
@@ -168,9 +169,7 @@ export class HomeSheet extends SheetForm {
         }
         const heading = `Edit ${this.entry.title}`;
         const mode = this._values.notify_mode;
-        return html`<comfort-optimizer-sheet .heading=${heading}>
-            <span slot="heading">${heading}</span>
-            ${this.banners()}
+        return this.frame(heading, html`
             <div class="sect">Entities</div>
             ${this.entityField('weather', 'Weather', { domains: ['weather'], desc: 'A weather entity with an hourly forecast.' })}
             ${this.entityField('outdoor_temp', 'Outdoor temperature sensor', { domains: ['sensor'], deviceClasses: ['temperature'], desc: 'Optional.' })}
@@ -187,12 +186,12 @@ export class HomeSheet extends SheetForm {
                 : this.entityField('notify_script', 'Notify script', { domains: ['script'], desc: 'A script that takes the fields people, presence_filter, title, message and actions.' })}
             <div class="sect" id="comfort">Comfort defaults</div>
             <div class="muted">Zones use these unless they override them.</div>
-            ${COMFORT_FIELDS.map((field) => this._comfortField(field))}
-            <div class="btns" slot="footer">
-                ${this.button('Cancel', 'ghost', () => this.close())}
+            ${COMFORT_FIELDS.map((field) => this._comfortField(field))}`,
+            html`<div class="btns" slot="footer">
+                ${this.button('Cancel', 'ghost', () => this.requestClose())}
                 <span class="end">${this.button('Save', 'primary', () => void this._save(), 'Saving')}</span>
-            </div>
-        </comfort-optimizer-sheet>`;
+            </div>`
+        );
     }
 }
 

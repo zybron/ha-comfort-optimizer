@@ -35,24 +35,12 @@ const ERROR_FIELDS: Record<string, string> = {
     min_gap_invalid: 'min_gap'
 };
 
-/** A temperature difference given in F, in the home's unit (core.comfort.temp_delta). */
+/**
+ * A temperature difference given in F, in the home's unit (core.comfort.temp_delta),
+ * for the min gap limit the dialog states (MIN_GAP_LIMIT_F, 10 F).
+ */
 function delta(unit: string, f: number): number {
     return unit === 'C' ? Math.round(((f * 5) / 9) * 10) / 10 : f;
-}
-
-/** A new zone's settings (validation.zone_defaults). */
-function zoneDefaults(unit: string): Record<string, unknown> {
-    return {
-        temp_combine: 'mean',
-        bedroom: false,
-        min_gap: delta(unit, 2),
-        write_min_change: delta(unit, 1),
-        write_min_interval_min: 30,
-        manual_pause_h: 3,
-        unocc_delay_min: 30,
-        recovery_min: 20,
-        stale_min: 60
-    };
 }
 
 function storedTimes(overrides: Record<string, unknown>): Record<string, unknown> {
@@ -101,7 +89,7 @@ export class ZoneSheet extends SheetForm {
         if (!this._ready && this.entry) {
             this._ready = true;
             const stored = this._stored();
-            const values: Record<string, unknown> = { ...zoneDefaults(this.unitLabel) };
+            const values: Record<string, unknown> = { ...(this.entry.zone_defaults ?? {}) };
             for (const key of ZONE_KEYS) {
                 if (stored[key] !== undefined) {
                     values[key] = stored[key];
@@ -112,6 +100,7 @@ export class ZoneSheet extends SheetForm {
             }
             this._values = values;
             this._overrides = storedTimes((stored.overrides as Record<string, unknown>) ?? {});
+            this.markClean();
         }
     }
 
@@ -119,6 +108,10 @@ export class ZoneSheet extends SheetForm {
 
     private _placeholders(): Record<string, string> {
         return { min_gap_max: `${delta(this.unitLabel, 10)} ${this.unitLabel}` };
+    }
+
+    protected formState(): unknown {
+        return { values: this._values, overrides: this._overrides };
     }
 
     /** The changed overrides: a value sets one, null clears a stored one. */
@@ -258,7 +251,7 @@ export class ZoneSheet extends SheetForm {
         if (this._adding) {
             return this._step === 1
                 ? html`<div class="btns" slot="footer">
-                      ${this.button('Cancel', 'ghost', () => this.close())}
+                      ${this.button('Cancel', 'ghost', () => this.requestClose())}
                       <span class="end">${this.button('Next', 'primary', () => (this._step = 2))}</span>
                   </div>`
                 : html`<div class="btns" slot="footer">
@@ -290,18 +283,17 @@ export class ZoneSheet extends SheetForm {
         const heading = this._adding
             ? `New zone: ${this._step === 1 ? 'devices' : 'comfort'}`
             : `Edit ${this._zone?.title ?? ''}`;
-        return html`<comfort-optimizer-sheet .heading=${heading}>
-            <span slot="heading">${heading}</span>
-            ${this._adding
+        return this.frame(
+            heading,
+            html`${this._adding
                 ? html`<div class="steps"><i class="on"></i><i class=${this._step === 2 ? 'on' : ''}></i></div>`
                 : nothing}
-            ${this.banners()}
             ${this._adding && this._step === 2 ? nothing : this._devices()}
             ${this._adding && this._step === 1
                 ? html`<div class="muted" style="margin-top:10px;">Step 2: comfort values, starting from the home's.</div>`
-                : this._comfort()}
-            ${this._footer()}
-        </comfort-optimizer-sheet>`;
+                : this._comfort()}`,
+            this._footer()
+        );
     }
 }
 

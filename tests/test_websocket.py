@@ -14,6 +14,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import async_capture_events
 
 from custom_components.comfort_optimizer.const import CONF_CLIMATE, CONF_NAME
+from custom_components.comfort_optimizer.validation import zone_defaults
 from custom_components.comfort_optimizer.websocket import async_fire_pending_refresh
 from tests.test_coordinator import (
     AFTERNOON,
@@ -104,6 +105,24 @@ async def test_get_lists_zones_and_entity_ids(
     only = await _call(client, "get", entry_id="nope")
     assert not only["success"]
     assert only["error"]["code"] == "not_found"
+
+
+async def test_get_gives_the_new_zone_defaults(
+    hass: HomeAssistant, world: World, hass_ws_client
+) -> None:
+    """The add-zone sheet starts from the same defaults as the zone dialog."""
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    client = await hass_ws_client(hass)
+
+    response = await _call(client, "get")
+
+    [home] = response["result"]["entries"]
+    expected = zone_defaults("°F")
+    del expected["overrides"]
+    assert home["zone_defaults"] == expected
+    assert home["zone_defaults"]["min_gap"] == 2.0
+    assert home["zone_defaults"]["temp_combine"] == "mean"
 
 
 async def test_get_allowed_for_non_admin(
