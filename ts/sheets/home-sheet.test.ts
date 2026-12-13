@@ -112,4 +112,25 @@ describe('home sheet', () => {
         );
         expect(text(el)).not.toContain('Saving');
     });
+
+    it('unsaved home changes ask before they are discarded', async () => {
+        const { el } = await openHome();
+        let closed = 0;
+        el.addEventListener('sheet-close', () => closed++);
+        typeInto(el, 'max_temp', '81');
+        await flush(el);
+        button(el, 'Cancel').click();
+        await flush(el);
+        expect(closed).toBe(0);
+        expect(el.shadowRoot!.querySelector('.discard')!.textContent).toContain('Discard changes?');
+        button(el, 'Keep editing').click();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+        expect((field(el, 'max_temp').querySelector('input') as HTMLInputElement).value).toBe('81');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await flush(el);
+        button(el, 'Discard').click();
+        await flush(el);
+        expect(closed).toBe(1);
+    });
 });

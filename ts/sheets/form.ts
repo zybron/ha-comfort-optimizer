@@ -39,6 +39,28 @@ export function same(a: unknown, b: unknown): boolean {
     return normal(a) === normal(b);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether two form states hold the same settings: key order does not count,
+ * and a blank value (null, "", [] or undefined) is the same as a missing key.
+ */
+export function sameForm(a: unknown, b: unknown): boolean {
+    if (isRecord(a) && isRecord(b)) {
+        const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+        return [...keys].every((key) => sameForm(a[key], b[key]));
+    }
+    if (Array.isArray(a) && Array.isArray(b)) {
+        return a.length === b.length && a.every((item, i) => sameForm(item, b[i]));
+    }
+    if (blank(a) && blank(b)) {
+        return true;
+    }
+    return !Array.isArray(a) && !Array.isArray(b) && !isRecord(a) && !isRecord(b) && same(a, b);
+}
+
 /**
  * What the home and zone sheets share: the form values, the field
  * renderers, and a save that shows a pending state, refuses a second submit,
@@ -73,7 +95,7 @@ export abstract class SheetForm extends LitElement {
     /** Asking whether to discard unsaved changes. */
     protected _discard = false;
     /** The form as it was loaded (see `markClean`). */
-    private _clean = '';
+    private _clean: unknown = {};
     /** Set synchronously, so that a second click before the re-render is refused. */
     private _busy = false;
 
@@ -104,16 +126,22 @@ export abstract class SheetForm extends LitElement {
 
     /** Note the form as loaded: changes from here on are unsaved. */
     protected markClean(): void {
-        this._clean = JSON.stringify(this.formState());
+        // A deep copy: the form state is replaced, not changed in place, but be safe.
+        this._clean = JSON.parse(JSON.stringify(this.formState()));
     }
 
     protected get dirty(): boolean {
-        return JSON.stringify(this.formState()) !== this._clean;
+        return !sameForm(this.formState(), this._clean);
     }
 
     /** Cancel, Escape, the backdrop or the close button: ask first if anything changed. */
     protected requestClose(): void {
-        if (this._pending || this._discard) {
+        if (this._pending) {
+            return;
+        }
+        if (this._discard) {
+            // Escape or the backdrop while asking: keep editing.
+            this._discard = false;
             return;
         }
         if (this.dirty) {

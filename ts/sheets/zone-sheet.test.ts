@@ -341,4 +341,45 @@ describe('zone sheet', () => {
         await flush(el);
         expect(close.disabled).toBe(false);
     });
+
+    it('while asking to discard, Escape and the backdrop mean Keep editing', async () => {
+        const { el } = await openZone();
+        const closed = closes(el);
+        typeInto(el, 'name', 'Upstairs');
+        await flush(el);
+        escape();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeTruthy();
+        escape();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+        escape();
+        await flush(el);
+        const sheet = el.shadowRoot!.querySelector('comfort-optimizer-sheet')!;
+        (sheet.shadowRoot!.querySelector('.backdrop') as HTMLElement).click();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+        expect(closed()).toBe(0);
+        expect((field(el, 'name').querySelector('input') as HTMLInputElement).value).toBe('Upstairs');
+    });
+
+    it('an edit that is undone leaves the form clean', async () => {
+        const stub = sheetHass();
+        // A stored zone without rated_kw: typing and clearing it changes nothing.
+        delete (stub.entry.zones[0].data as Record<string, unknown>).rated_kw;
+        const el = await render<ZoneSheet>(TAG, { hass: stub.hass, entry: stub.entry, zoneId: 'z1', picker: false });
+        const closed = closes(el);
+        typeInto(el, 'name', 'Upstairs');
+        typeInto(el, 'name', 'Whole house');
+        typeInto(el, 'rated_kw', '3');
+        typeInto(el, 'rated_kw', '');
+        link(el, 'max_temp', 'override').click();
+        await flush(el);
+        link(el, 'max_temp', 'reset').click();
+        await flush(el);
+        escape();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.discard')).toBeNull();
+        expect(closed()).toBe(1);
+    });
 });
