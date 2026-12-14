@@ -34,8 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The comfort alert is sent during quiet hours too (only the "open the
-  windows" notice follows them).
+- Documented: the comfort alert ignores quiet hours (it is urgent); only the
+  window notices follow them. This was already the behavior.
 - Config validation is shared by the dialogs, the live entities and the
   websocket API.
 
