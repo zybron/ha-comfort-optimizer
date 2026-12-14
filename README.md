@@ -5,7 +5,7 @@ thermal behaviour and plans the cheapest heating, cooling and dehumidifying
 schedule that stays within your comfort limits. It also advises when to open
 and close windows.
 
-Status: v0.1.0. Requires Home Assistant 2026.11.0 or newer.
+Status: v0.2.0. Requires Home Assistant 2026.11.0 or newer.
 
 ## What it does
 
@@ -64,6 +64,36 @@ Status: v0.1.0. Requires Home Assistant 2026.11.0 or newer.
 Copy `custom_components/comfort_optimizer` into the `custom_components`
 folder of your Home Assistant configuration, restart Home Assistant, then add
 the integration as in step 4 above.
+
+## Dashboard
+
+The integration ships its own dashboard, with every home and zone and live
+controls. It is built when you open it, so new zones appear by themselves.
+
+To add it: **Settings > Dashboards > Add dashboard**, choose the Comfort
+Optimizer strategy, give it a name and save. In storage mode the integration
+registers its bundle as a Lovelace resource itself; in YAML mode it logs the
+resource line to add.
+
+- **Home card:** the Enabled switch, status, Cost today, Est. saved and the
+  windows state, the Window suggestions switch, quiet hours (shown), and the
+  home's comfort defaults with a stepper for each temperature and the
+  humidity goal.
+- **Zone card, one per zone:** indoor temperature and humidity, the comfort
+  band with the target low and high, the reason, a timeline of the plan, the
+  zone's comfort settings with a stepper each (a marker shows which the zone
+  overrides), the Comfort alerts switch, Cost today, Est. saved and minutes
+  outside. A Shadow chip shows while Shadow mode is on. The overflow menu has
+  Reset to home values and Re-learn baseline.
+- **Add zone card:** opens a sheet to add a zone. The pencil on the home and
+  zone cards opens an edit sheet with every setting (including the notify
+  mode). Saving a structural change reloads the integration, as the dialogs
+  do; a comfort value does not.
+
+Changing things is for administrators: for anyone else the steppers,
+switches, pencils, the menu and the add card are hidden or disabled. A step
+on a stepper applies at once, with no reload. The same values are live
+entities (see Entities), so automations can set them too.
 
 ## Configuration
 
@@ -438,6 +468,9 @@ below assume a zone named "Living room".
 | `switch.comfort_optimizer_enabled` | Master on/off. Turning it off writes each controlled zone's safe band once, then nothing. Survives a restart. |
 | `switch.comfort_optimizer_windows_open` | The window state in button mode. Refuses changes in sensor mode. |
 | `binary_sensor.comfort_optimizer_windows_favorable` | On while opening the windows would help. Attribute `reason`. |
+| `switch.comfort_optimizer_window_suggestions` | On by default. Off stops all three window notices (open, close with reminders, forgotten); the window state and the AC pause keep working. Home-wide. |
+| `number.comfort_optimizer_max_temperature`, `_min_temperature_awake`, `_min_temperature_asleep`, `_away_max_temperature`, `_away_min_temperature`, `number.comfort_optimizer_humidity_goal` | The home's comfort values, live: a change is validated like the dialogs, stored and applied at once, with no reload. |
+| `time.comfort_optimizer_sleep_start`, `_sleep_end`, `_quiet_start`, `_quiet_end` | The home's sleep hours and quiet hours, live. |
 | `sensor.comfort_optimizer_cost_today` | Estimated HVAC and dehumidifier cost today, in Home Assistant's currency, from each zone's measured or estimated energy and the price in force at the start of each 15-minute step. Resets at local midnight. Attribute `price_fallback`: true while the plan borrows prices (see Price sources). |
 | `sensor.comfort_optimizer_est_saved` | Est. saved today: the sum of the zones' Est. saved, over the zones that have a baseline. Unavailable while none has. |
 | `sensor.comfort_optimizer_minutes_outside_today` | Minutes outside the comfort limits today, summed over the zones. |
@@ -447,6 +480,10 @@ below assume a zone named "Living room".
 
 | Entity | What it is |
 |---|---|
+| `switch.living_room_comfort_alerts` | On by default. Off stops this zone's comfort alert (see Notifications). |
+| `number.living_room_max_temperature`, `_min_temperature_awake`, `_min_temperature_asleep`, `_away_max_temperature`, `_away_min_temperature`, `number.living_room_humidity_goal` | The zone's effective comfort values, live (the home's unless the zone overrides one). The `overridden` attribute says which. Changing one makes it a zone override, with no reload. |
+| `time.living_room_sleep_start`, `_sleep_end` | The zone's effective sleep hours, live, with the same `overridden` attribute. Quiet hours are the home's only. |
+| `button.living_room_reset_to_home_values` | Clears all of the zone's comfort overrides, so it follows the home's values. |
 | `sensor.living_room_status` | The zone status (below). |
 | `sensor.living_room_target_low` | The low end of the band applied now (unknown without a plan). |
 | `sensor.living_room_target_high` | The high end, including any humidity adjustment. |

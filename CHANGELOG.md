@@ -5,6 +5,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- A dashboard, added from **Settings > Dashboards > Add dashboard** with the
+  Comfort Optimizer strategy: a home card, one card per zone and an add-zone
+  card, with steppers, switches, a plan timeline, and edit and add-zone
+  sheets. Changing things needs an administrator.
+- Live comfort entities: `number` entities for the temperature limits and the
+  humidity goal and `time` entities for sleep and quiet hours, for the home
+  and for each zone (the zone's effective value, with an `overridden`
+  attribute). A change applies at once with no reload, and is checked like the
+  dialogs. A "Reset to home values" button per zone clears its overrides.
+- A home-wide "Window suggestions" switch and a per-zone "Comfort alerts"
+  switch, both on by default, to turn notices off without touching control.
+- Est. saved sensors (home and per zone): what the zone's own thermostat
+  would have cost, from its recorder history before the optimizer took
+  control, simulated at the same weather and prices, minus the actual cost.
+  The dehumidifier is included when the zone has one with a usable history and
+  a learned humidity model; otherwise it is left out of both sides and the
+  `dehumidifier_included` attribute says so. In shadow mode the sensor should
+  sit near 0, as a check on the model. A "Re-learn baseline" button learns the
+  baseline again.
+- A cost per zone, as well as the home's.
+- A websocket API for the dashboard (get, update home, add, update and remove
+  zone). Only `get` is open to non-administrators, with sensitive fields left out.
+
+### Changed
+
+- The comfort alert is sent during quiet hours too (only the "open the
+  windows" notice follows them).
+- Config validation is shared by the dialogs, the live entities and the
+  websocket API.
+
 ## [0.1.4] - 2026-12-05
 
 ### Changed
