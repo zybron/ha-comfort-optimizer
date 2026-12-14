@@ -616,3 +616,27 @@ async def test_structural_write_refused_while_not_loaded(
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert not events
+
+
+async def test_refresh_fires_once_per_dashboard(hass: HomeAssistant) -> None:
+    """The frontend reacts only to the event of its own dashboard (None: default)."""
+    from types import SimpleNamespace
+
+    from homeassistant.components.lovelace.const import DOMAIN as LOVELACE_DOMAIN
+
+    from custom_components.comfort_optimizer.websocket import _mark_refresh
+
+    events = async_capture_events(hass, "lovelace_updated")
+    hass.data[LOVELACE_DOMAIN] = SimpleNamespace(
+        dashboards={None: object(), "energy": object(), "home": object()}
+    )
+
+    _mark_refresh(hass, "abc")
+    async_fire_pending_refresh(hass, "abc")
+    await hass.async_block_till_done()
+
+    assert sorted((e.data["url_path"] for e in events), key=str) == [
+        None,
+        "energy",
+        "home",
+    ]

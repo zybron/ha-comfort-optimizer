@@ -43,6 +43,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
+from homeassistant.components.lovelace.const import DOMAIN as LOVELACE_DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -317,7 +318,15 @@ def async_fire_pending_refresh(hass: HomeAssistant, entry_id: str) -> None:
     pending = hass.data.get(_PENDING_REFRESH)
     if pending and entry_id in pending:
         pending.discard(entry_id)
-        hass.bus.async_fire(EVENT_LOVELACE_UPDATED, {"url_path": None})
+        # The frontend reacts only to the event of the dashboard it shows
+        # (None is the default one), so fire one per dashboard.
+        lovelace = hass.data.get(LOVELACE_DOMAIN)
+        dashboards = getattr(lovelace, "dashboards", None)
+        url_paths = list(dashboards) if dashboards else [None]
+        if None not in url_paths:
+            url_paths.insert(0, None)
+        for url_path in url_paths:
+            hass.bus.async_fire(EVENT_LOVELACE_UPDATED, {"url_path": url_path})
 
 
 def _require_loaded(entry: ConfigEntry) -> None:
