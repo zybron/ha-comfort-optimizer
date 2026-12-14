@@ -1019,7 +1019,12 @@ class ZoneRuntime:
                 self.zone_id,
                 sample.e_dehum,
             )
-            self._add_baseline_cost(sample, home.price_at(sample.t))
+            try:
+                self._add_baseline_cost(sample, home.price_at(sample.t))
+            except Exception:  # noqa: BLE001 - a cost estimate must never change HVAC behaviour
+                _LOGGER.warning(
+                    "Zone %s: could not add the Est. saved cost", self.name, exc_info=True
+                )
         cutoff = home.now - SAMPLE_RETENTION
         self.samples = [s for s in self.samples if s.t >= cutoff]
         self._merge_samples(new)

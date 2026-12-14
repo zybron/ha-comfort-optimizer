@@ -37,7 +37,11 @@ from custom_components.comfort_optimizer.core.baseline import (
     DehumSchedule,
     baseline_step,
 )
-from custom_components.comfort_optimizer.core.types import ComfortSettings, HumidityParams
+from custom_components.comfort_optimizer.core.types import (
+    ComfortSettings,
+    HumidityParams,
+    Sample,
+)
 from custom_components.comfort_optimizer.core.validation import UNIT_F
 from custom_components.comfort_optimizer.monitor import ComfortMonitor
 from custom_components.comfort_optimizer.store import _encode_humidity
@@ -927,3 +931,39 @@ async def test_the_first_learn_does_not_overwrite_a_relearn_that_finished_first(
     assert derive.await_count == 1  # the first learn found a baseline and read nothing
     assert zone.baseline is not None
     assert set(zone.baseline.cool.values()) == {72.0}
+
+
+async def test_a_failing_est_saved_step_does_not_break_the_cycle(
+    hass: HomeAssistant,
+    world: World,
+    hass_storage: dict,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A cost estimate must never change HVAC behaviour: no error status."""
+    _, coordinator = await setup_main(hass, hass_storage, shadow=False)
+    zone = zone_named(coordinator)
+    sample = Sample(
+        t=dt_util.utcnow() - timedelta(minutes=15),
+        t_in=72.0,
+        t_out=80.0,
+        e_cool=0.1,
+        e_heat=0.0,
+        rh_in=None,
+        dew_out=None,
+        e_dehum=0.0,
+        occupied=None,
+    )
+
+    with (
+        patch.object(zone.sampler, "async_take", AsyncMock(return_value=[sample])),
+        patch.object(
+            type(zone), "_add_baseline_cost", side_effect=RuntimeError("baseline broke")
+        ),
+    ):
+        await run_cycle(hass, freezer, coordinator)
+
+    assert zone.status is not ZoneStatus.ERROR
+    assert zone.last_error is None
+    assert sample in zone.samples
+    assert "could not add the Est. saved cost" in caplog.text

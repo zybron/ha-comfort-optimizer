@@ -50,6 +50,7 @@ from .const import (
     CONF_AQI_SENSOR,
     CONF_BEDROOM,
     CONF_CLIMATE,
+    CONF_COMFORT_ALERTS,
     CONF_DEFAULT_PRICE,
     CONF_DEHUM_POWER_SENSOR,
     CONF_DEHUM_RATED_W,
@@ -805,6 +806,10 @@ class ZoneSubentryFlow(ConfigSubentryFlow):
             else:
                 zone = {**self._zone, CONF_OVERRIDES: overrides}
                 if self._reconfiguring:
+                    # The comfort alerts switch is not on the form: keep it.
+                    previous = self._get_reconfigure_subentry().data
+                    if CONF_COMFORT_ALERTS in previous:
+                        zone[CONF_COMFORT_ALERTS] = previous[CONF_COMFORT_ALERTS]
                     # The home's update listener reloads it.
                     return self.async_update_and_abort(
                         entry,

@@ -1289,3 +1289,49 @@ async def test_setup_and_unload(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert entry.update_listeners == []
+
+
+@pytest.mark.usefixtures("fahrenheit")
+async def test_options_general_keeps_window_suggestions_off(
+    hass: HomeAssistant,
+) -> None:
+    entry = await create_home(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "window_suggestions": False}
+    )
+    result = await start_options(hass, entry, "general")
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], home_input()
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["window_suggestions"] is False
+
+
+@pytest.mark.usefixtures("fahrenheit")
+async def test_zone_reconfigure_keeps_comfort_alerts_off(hass: HomeAssistant) -> None:
+    entry = await create_home(hass)
+    await add_zone(hass, entry)
+    zone_id = only_zone_id(entry)
+    subentry = entry.subentries[zone_id]
+    hass.config_entries.async_update_subentry(
+        entry, subentry, data={**subentry.data, "comfort_alerts": False}
+    )
+    await hass.async_block_till_done()
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_ZONE),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": zone_id},
+    )
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], zone_input()
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert entry.subentries[zone_id].data["comfort_alerts"] is False

@@ -51,6 +51,7 @@ from .const import (
     CONF_UNOCC_DELAY_MIN,
     CONF_WEATHER,
     CONF_WINDOW_SENSORS,
+    CONF_WINDOW_SUGGESTIONS,
     CONF_WRITE_MIN_CHANGE,
     CONF_WRITE_MIN_INTERVAL_MIN,
     DEFAULT_BEDROOM,
@@ -175,7 +176,8 @@ def home_from_input(
 ) -> dict[str, Any]:
     """The home config from a submitted home form.
 
-    Rate periods are not on the form; they are kept from `previous`.
+    Rate periods and the window suggestions switch are not on the form; they
+    are kept from `previous`.
     """
     home = empty_home()
     for key in _HOME_SINGLE_KEYS:
@@ -187,6 +189,8 @@ def home_from_input(
     home[CONF_NOTIFY_MODE] = user_input[CONF_NOTIFY_MODE]
     home.update(comfort_from_input(user_input.get(SECTION_COMFORT, {})))
     home[CONF_RATE_PERIODS] = list(previous.get(CONF_RATE_PERIODS) or [])
+    if CONF_WINDOW_SUGGESTIONS in previous:
+        home[CONF_WINDOW_SUGGESTIONS] = previous[CONF_WINDOW_SUGGESTIONS]
     return home
 
 
