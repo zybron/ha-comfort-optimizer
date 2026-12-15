@@ -205,6 +205,13 @@ export abstract class SheetForm extends LitElement {
                 const field = errorField(err) ?? fieldFor(errorKey(err));
                 if (field) {
                     this._errors = { [field]: message };
+                    this.onFieldError(field);
+                    // A field no row shows would hide the message: use the banner.
+                    await this.updateComplete;
+                    if (!this.fieldShown(field)) {
+                        this._errors = {};
+                        this._banner = message;
+                    }
                 } else {
                     this._banner = message;
                 }
@@ -222,6 +229,18 @@ export abstract class SheetForm extends LitElement {
             })
         );
         return true;
+    }
+
+    /** Called when a field error is set, before it is rendered (a hook). */
+    protected onFieldError(_field: string): void {}
+
+    /** Whether a row of the sheet shows an error for `field`. */
+    private fieldShown(field: string): boolean {
+        const root = this.shadowRoot;
+        return (
+            root !== null &&
+            root.querySelector(`.ferr[data-for="${CSS.escape(field)}"], [data-field="${CSS.escape(field)}"] .ferr`) !== null
+        );
     }
 
     protected banners() {

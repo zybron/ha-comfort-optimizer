@@ -67,6 +67,8 @@ export const formStyles = css`
         padding: 8px 0; border-top: 1px solid var(--divider-color); font-size: 13px;
     }
     .ovr:first-of-type { border-top: none; }
+    .ovr { flex-wrap: wrap; }
+    .ovr .ferr { flex-basis: 100%; margin-top: 0; }
     .ovr .val { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
     .ovr input { width: 96px; margin-top: 0; }
     .inh { color: var(--secondary-text-color); font-size: 12px; }

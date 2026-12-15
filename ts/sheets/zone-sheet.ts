@@ -99,6 +99,13 @@ export class ZoneSheet extends SheetForm {
         return String(Number((this.entry?.min_gap_limit ?? 10).toPrecision(6)));
     }
 
+    /** A new zone shows the step that holds the field (comfort rows, else devices). */
+    protected onFieldError(field: string): void {
+        if (this._adding) {
+            this._step = ZONE_COMFORT_FIELDS.some((f) => f.key === field) ? 2 : 1;
+        }
+    }
+
     private _fieldFor = (key: string): string | undefined => ERROR_FIELDS[key];
 
     private _placeholders(): Record<string, string> {
@@ -139,11 +146,7 @@ export class ZoneSheet extends SheetForm {
                     data[key] = value;
                 }
             }
-            const ok = await this.submit('zone', () => addZone(hass, entryId, data), this._fieldFor, this._placeholders());
-            if (!ok && Object.keys(this._errors).length > 0) {
-                // Every field error of a new zone is a device field.
-                this._step = 1;
-            }
+            await this.submit('zone', () => addZone(hass, entryId, data), this._fieldFor, this._placeholders());
             return;
         }
         const stored = this._stored();
@@ -186,6 +189,7 @@ export class ZoneSheet extends SheetForm {
         const overridden = field.key in this._overrides;
         const home = this._homeValue(field);
         const unit = this.comfortUnit(field);
+        const error = this._errors[field.key];
         return html`<div class="ovr" data-comfort=${field.key}>
             <span>${field.label}${unit ? html` <span class="inh">(${unit})</span>` : nothing}</span>
             ${overridden
@@ -197,6 +201,7 @@ export class ZoneSheet extends SheetForm {
                       <span class="inh">${comfortText(field, home)} from home</span>
                       <button type="button" class="link" @click=${() => this._setOverride(field.key, inputValue(field, home))}>override</button>
                   </span>`}
+            ${error ? html`<div class="ferr" role="alert" data-for=${field.key}>${error}</div>` : nothing}
         </div>`;
     }
 

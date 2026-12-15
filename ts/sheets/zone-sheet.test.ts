@@ -278,6 +278,66 @@ describe('zone sheet', () => {
         );
     });
 
+    it('a refused comfort override is shown in its own row', async () => {
+        const { el, answers, saved } = await openZone();
+        answers['comfort_optimizer/update_zone'] = () =>
+            Promise.reject(wsError('invalid_value', { field: 'max_temp' }));
+        link(el, 'max_temp', 'override').click();
+        await flush(el);
+        typeInto(el, 'name', 'Upstairs');
+        button(el, 'Save').click();
+        await flush(el);
+        expect(row(el, 'max_temp').querySelector('.ferr')!.textContent).toBe(
+            'This value is not allowed here. Check its type and range.'
+        );
+        expect(el.shadowRoot!.querySelector('.banner')).toBeNull();
+        expect(saved).toEqual([]);
+    });
+
+    it('a refused value of a field no row shows falls back to the banner', async () => {
+        const { el, answers } = await openZone();
+        answers['comfort_optimizer/update_zone'] = () =>
+            Promise.reject(wsError('invalid_value', { field: 'not_a_field' }));
+        typeInto(el, 'name', 'Upstairs');
+        button(el, 'Save').click();
+        await flush(el);
+        expect(el.shadowRoot!.querySelector('.banner')!.textContent).toContain(
+            'This value is not allowed here. Check its type and range.'
+        );
+        expect(el.shadowRoot!.querySelectorAll('.ferr')).toHaveLength(0);
+    });
+
+    it('an add error on a comfort override stays on the comfort step, visible', async () => {
+        const { el, answers } = await openZone(null);
+        answers['comfort_optimizer/add_zone'] = () =>
+            Promise.reject(wsError('invalid_value', { field: 'max_temp' }));
+        typeInto(el, 'name', 'Upstairs');
+        await setEntity(el, 'climate', 'climate.up');
+        button(el, 'Next').click();
+        await flush(el);
+        link(el, 'max_temp', 'override').click();
+        await flush(el);
+        button(el, 'Add zone').click();
+        await flush(el);
+        expect(text(el)).toContain('New zone: comfort');
+        expect(row(el, 'max_temp').querySelector('.ferr')!.textContent).toBe(
+            'This value is not allowed here. Check its type and range.'
+        );
+    });
+
+    it('an add error on a field of the other step moves to that step', async () => {
+        const { el, answers } = await openZone(null);
+        answers['comfort_optimizer/add_zone'] = () =>
+            Promise.reject(wsError('invalid_value', { field: 'stale_min' }));
+        typeInto(el, 'name', 'Upstairs');
+        button(el, 'Next').click();
+        await flush(el);
+        button(el, 'Add zone').click();
+        await flush(el);
+        expect(text(el)).toContain('New zone: devices');
+        expect(field(el, 'stale_min').querySelector('.ferr')).toBeTruthy();
+    });
+
     const closes = (el: Element) => {
         let count = 0;
         el.addEventListener('sheet-close', () => count++);
