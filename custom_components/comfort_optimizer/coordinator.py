@@ -217,15 +217,19 @@ class HomeCoordinator(DataUpdateCoordinator[None]):
         """Apply changed comfort values, home and zone, without a reload.
 
         Reads them from the config entry (already written) and refreshes.
+        The swap waits for a cycle in progress (which awaits climate calls
+        half-way), so a cycle sees either the old or the new settings, never
+        a mix. The lock is released before the refresh, which takes it itself.
         """
         entry = self.config_entry
-        # In place: the zones share this dict.
-        self.home_cfg.clear()
-        self.home_cfg.update({**entry.options, **entry.data})
-        self.settings = home_settings(self.home_cfg, self.unit)
-        for zone_id, zone in self.zones.items():
-            if (subentry := entry.subentries.get(zone_id)) is not None:
-                zone.apply_settings(self.settings, subentry.data)
+        async with self._lock:
+            # In place: the zones share this dict.
+            self.home_cfg.clear()
+            self.home_cfg.update({**entry.options, **entry.data})
+            self.settings = home_settings(self.home_cfg, self.unit)
+            for zone_id, zone in self.zones.items():
+                if (subentry := entry.subentries.get(zone_id)) is not None:
+                    zone.apply_settings(self.settings, subentry.data)
         # Every entity shows the new values now, not after the refresh below.
         self.async_update_listeners()
         await self.async_request_refresh()

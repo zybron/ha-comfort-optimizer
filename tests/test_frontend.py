@@ -247,3 +247,21 @@ async def test_resource_undone_when_record_cannot_be_saved(
     assert coordinator is not None  # the home is set up regardless
     assert _urls(resources) == []  # no orphaned resource
     assert "Could not record the dashboard resource" in caplog.text
+
+
+async def test_a_failing_static_path_does_not_fail_setup(
+    hass: HomeAssistant,
+    world: World,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    with patch(
+        "custom_components.comfort_optimizer.frontend.StaticPathConfig",
+        side_effect=RuntimeError("path taken"),
+    ):
+        entry = make_entry(hass, [zone_data()])
+        coordinator = await setup(hass, entry)
+
+    assert coordinator is not None
+    assert entry.state is ConfigEntryState.LOADED
+    assert "Could not serve the dashboard files" in caplog.text

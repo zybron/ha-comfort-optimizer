@@ -57,10 +57,17 @@ def _is_ours(url: str) -> bool:
 
 
 async def async_register_static_path(hass: HomeAssistant) -> None:
-    """Serve the `www` directory (once; the directory holds only the bundle)."""
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(URL_BASE, str(WWW_DIR), cache_headers=False)]
-    )
+    """Serve the `www` directory (once; the directory holds only the bundle).
+
+    A failure is logged and never stops the integration from setting up: the
+    dashboard is not worth that.
+    """
+    try:
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(URL_BASE, str(WWW_DIR), cache_headers=False)]
+        )
+    except Exception:  # noqa: BLE001
+        _LOGGER.warning("Could not serve the dashboard files", exc_info=True)
 
 
 async def _async_resources(hass: HomeAssistant) -> Any | None:
