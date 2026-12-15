@@ -14,14 +14,12 @@ const POWER = { domains: ['sensor'], deviceClasses: ['power', 'energy'] };
 const WINDOW = { domains: ['binary_sensor'], deviceClasses: ['door', 'window', 'opening'] };
 const OCCUPANCY = { domains: ['binary_sensor'], deviceClasses: ['occupancy', 'presence', 'motion'] };
 
-const LISTS = ['temp_sensors', 'humidity_sensors', 'window_sensors', 'occupancy_sensors'];
-/** Every key of a stored zone but its overrides (validation.ZONE_KEYS). */
-const ZONE_KEYS = [
-    'name', 'climate', 'temp_combine', 'bedroom', 'min_gap', 'power_sensor', 'rated_kw',
-    'dehumidifier', 'dehum_power_sensor', 'dehum_rated_w', 'fan_control', ...LISTS,
+/** The fields in the collapsed Advanced section (opened to show an error). */
+const ADVANCED = [
     'write_min_change', 'write_min_interval_min', 'manual_pause_h', 'unocc_delay_min',
     'recovery_min', 'stale_min'
 ];
+const LISTS = ['temp_sensors', 'humidity_sensors', 'window_sensors', 'occupancy_sensors'];
 
 /** The field each zone dialog error key belongs to (validation.validate_zone). */
 const ERROR_FIELDS: Record<string, string> = {
@@ -34,14 +32,6 @@ const ERROR_FIELDS: Record<string, string> = {
     dehum_rated_w_required: 'dehum_rated_w',
     min_gap_invalid: 'min_gap'
 };
-
-/**
- * A temperature difference given in F, in the home's unit (core.comfort.temp_delta),
- * for the min gap limit the dialog states (MIN_GAP_LIMIT_F, 10 F).
- */
-function delta(unit: string, f: number): number {
-    return unit === 'C' ? Math.round(((f * 5) / 9) * 10) / 10 : f;
-}
 
 function storedTimes(overrides: Record<string, unknown>): Record<string, unknown> {
     const result: Record<string, unknown> = {};
@@ -90,7 +80,7 @@ export class ZoneSheet extends SheetForm {
             this._ready = true;
             const stored = this._stored();
             const values: Record<string, unknown> = { ...(this.entry.zone_defaults ?? {}) };
-            for (const key of ZONE_KEYS) {
+            for (const key of this.entry.zone_keys) {
                 if (stored[key] !== undefined) {
                     values[key] = stored[key];
                 }
@@ -104,10 +94,15 @@ export class ZoneSheet extends SheetForm {
         }
     }
 
+    /** The least min gap the dialog refuses (validation: gap must be below it). */
+    private _minGapLimit(): string {
+        return String(Number((this.entry?.min_gap_limit ?? 10).toPrecision(6)));
+    }
+
     private _fieldFor = (key: string): string | undefined => ERROR_FIELDS[key];
 
     private _placeholders(): Record<string, string> {
-        return { min_gap_max: `${delta(this.unitLabel, 10)} ${this.unitLabel}` };
+        return { min_gap_max: `${this._minGapLimit()} ${this.unitLabel}` };
     }
 
     protected formState(): unknown {
@@ -133,7 +128,7 @@ export class ZoneSheet extends SheetForm {
         if (this._adding) {
             // Only what is set: the backend fills in the rest from zone_defaults.
             const data: Record<string, unknown> = {};
-            for (const key of ZONE_KEYS) {
+            for (const key of this.entry!.zone_keys) {
                 const value = this._values[key];
                 if (LISTS.includes(key) || key === 'name' || !blank(value)) {
                     data[key] = typeof value === 'string' ? value.trim() : value ?? [];
@@ -153,7 +148,7 @@ export class ZoneSheet extends SheetForm {
         }
         const stored = this._stored();
         const data: Record<string, unknown> = {};
-        for (const key of ZONE_KEYS) {
+        for (const key of this.entry!.zone_keys) {
             if (!same(this._values[key], stored[key])) {
                 const value = this._values[key];
                 data[key] = typeof value === 'string' ? value.trim() : value ?? null;
@@ -226,8 +221,8 @@ export class ZoneSheet extends SheetForm {
             ${this.entityField('window_sensors', 'Zone window and door sensors', { ...WINDOW, multiple: true })}
             ${this.entityField('occupancy_sensors', 'Occupancy sensors', { ...OCCUPANCY, multiple: true })}
             ${this.toggleField('bedroom', 'Bedroom', 'Occupied through the sleep hours, whatever its sensors say.')}
-            ${this.numberField('min_gap', 'Minimum low-high gap', { unit, step: 0.1, desc: `Must be less than ${delta(unit, 10)} ${unit}.` })}
-            <details>
+            ${this.numberField('min_gap', 'Minimum low-high gap', { unit, step: 0.1, desc: `Must be less than ${this._minGapLimit()} ${unit}.` })}
+            <details ?open=${ADVANCED.some((key) => this._errors[key] !== undefined)}>
                 <summary>Advanced</summary>
                 ${this.numberField('write_min_change', 'Smallest setpoint change to write', { unit, min: 0, step: 0.1 })}
                 ${this.numberField('write_min_interval_min', 'Minutes between writes', { min: 0, step: 1 })}

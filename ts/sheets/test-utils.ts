@@ -53,6 +53,13 @@ export function sheetHome(): HomeInfo {
             recovery_min: 25,
             stale_min: 60
         },
+        zone_keys: [
+            'name', 'climate', 'temp_combine', 'bedroom', 'min_gap', 'power_sensor', 'rated_kw',
+            'dehumidifier', 'dehum_power_sensor', 'dehum_rated_w', 'fan_control', 'temp_sensors',
+            'humidity_sensors', 'window_sensors', 'occupancy_sensors', 'write_min_change',
+            'write_min_interval_min', 'manual_pause_h', 'unocc_delay_min', 'recovery_min', 'stale_min'
+        ],
+        min_gap_limit: 10,
         zones: [
             {
                 zone_id: 'z1',
@@ -128,7 +135,9 @@ const TRANSLATIONS: Record<string, Record<string, string>> = {
     },
     exceptions: {
         'component.comfort_optimizer.exceptions.not_loaded.message':
-            'Comfort Optimizer is not running right now.'
+            'Comfort Optimizer is not running right now.',
+        'component.comfort_optimizer.exceptions.invalid_value.message':
+            'This value is not allowed here. Check its type and range.'
     }
 };
 

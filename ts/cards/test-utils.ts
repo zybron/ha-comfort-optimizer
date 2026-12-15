@@ -51,6 +51,8 @@ export function home(overrides: Partial<HomeInfo> = {}): HomeInfo {
         home_device_id: 'd0',
         home_entities: { ...HOME_ENTITIES },
         zone_defaults: {},
+        zone_keys: [],
+        min_gap_limit: 10,
         zones: [
             {
                 zone_id: 'z1',

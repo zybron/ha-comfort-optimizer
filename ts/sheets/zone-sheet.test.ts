@@ -136,6 +136,21 @@ describe('zone sheet', () => {
         );
     });
 
+    it('a refused value is shown under the field the server names', async () => {
+        const { el, answers } = await openZone();
+        answers['comfort_optimizer/update_zone'] = () =>
+            Promise.reject(wsError('invalid_value', { field: 'stale_min' }));
+        typeInto(el, 'name', 'Upstairs');
+        button(el, 'Save').click();
+        await flush(el);
+        expect(field(el, 'stale_min').querySelector('.ferr')!.textContent).toBe(
+            'This value is not allowed here. Check its type and range.'
+        );
+        // The error is in the collapsed Advanced section, which opens to show it.
+        expect(el.shadowRoot!.querySelector('details')!.open).toBe(true);
+        expect(el.shadowRoot!.querySelector('.banner')).toBeNull();
+    });
+
     it('an error that names no field is shown in a banner', async () => {
         const { el, answers } = await openZone();
         answers['comfort_optimizer/update_zone'] = () => Promise.reject(wsError('comfort_invalid'));

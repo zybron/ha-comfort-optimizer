@@ -11,6 +11,8 @@ const HOME: EntryInfo = {
     home_device_id: 'd0',
     home_entities: {},
     zone_defaults: {},
+    zone_keys: [],
+    min_gap_limit: 10,
     zones: [
         { zone_id: 'z1', title: 'Main', data: {}, effective: {}, device_id: null, entities: {} },
         { zone_id: 'z2', title: 'Upstairs', data: {}, effective: {}, device_id: null, entities: {} }

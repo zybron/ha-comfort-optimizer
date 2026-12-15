@@ -4,7 +4,7 @@ import { renderSwitch } from '../cards/parts/switch';
 import { HomeAssistant, HomeInfo } from '../types';
 import { ComfortField } from './comfort';
 import './entity-input';
-import { errorKey, errorMessage, isNotLoaded } from './errors';
+import { errorField, errorKey, errorMessage, isNotLoaded } from './errors';
 import { EVENT_SHEET_CLOSE } from './sheet';
 import { controlStyles, formStyles, switchStyles } from './styles';
 
@@ -202,7 +202,7 @@ export abstract class SheetForm extends LitElement {
                 this._notice = RELOADING;
             } else {
                 const message = await errorMessage(hass, err, scope, placeholders);
-                const field = fieldFor(errorKey(err));
+                const field = errorField(err) ?? fieldFor(errorKey(err));
                 if (field) {
                     this._errors = { [field]: message };
                 } else {

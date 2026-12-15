@@ -28,6 +28,10 @@ export interface HomeInfo {
     zones: ZoneInfo[];
     /** A new zone's settings (validation.zone_defaults, without overrides). */
     zone_defaults: Record<string, unknown>;
+    /** Every key of a stored zone but its overrides (validation.ZONE_KEYS). */
+    zone_keys: string[];
+    /** The least min gap a zone refuses, in the home's unit (below it is allowed). */
+    min_gap_limit: number;
 }
 
 /** A home whose settings failed to load: it has no home or zones. */

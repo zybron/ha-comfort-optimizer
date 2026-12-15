@@ -52,6 +52,18 @@ export function errorKey(err: unknown): string {
     return typeof e.code === 'string' && e.code === 'not_loaded' ? e.code : '';
 }
 
+/**
+ * The field a value error belongs to: the backend names it in the
+ * `field` placeholder of `invalid_value` (a value its dialog would refuse).
+ */
+export function errorField(err: unknown): string | undefined {
+    if (errorKey(err) !== 'invalid_value') {
+        return undefined;
+    }
+    const field = placeholders(err).field;
+    return typeof field === 'string' && field !== '' ? field : undefined;
+}
+
 export function isNotLoaded(err: unknown): boolean {
     return errorKey(err) === 'not_loaded';
 }
