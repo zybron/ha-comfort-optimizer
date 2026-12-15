@@ -196,7 +196,9 @@ class InvalidValue(ValueError):
         self.key = key
 
 
-def entity_selector(*filters: Mapping[str, Any], multiple: bool = False) -> EntitySelector:
+def entity_selector(
+    *filters: Mapping[str, Any], multiple: bool = False
+) -> EntitySelector:
     """An entity picker with the given filters."""
     return EntitySelector(
         EntitySelectorConfig(filter=[dict(f) for f in filters], multiple=multiple)
@@ -354,10 +356,11 @@ def check_values(
     required = frozenset(required)
     checked: dict[str, Any] = {}
     for key, value in values.items():
-        if value is None and key not in required:
-            checked[key] = None
-            continue
         selector = selectors[key]
+        if value is None and key not in required:
+            # A cleared list is stored as [] (as the dialogs store it).
+            checked[key] = [] if selector.config.get("multiple") else None
+            continue
         try:
             if isinstance(selector, BooleanSelector):
                 if not isinstance(value, bool):

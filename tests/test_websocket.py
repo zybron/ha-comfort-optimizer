@@ -687,6 +687,26 @@ async def test_update_zone_refuses_what_the_dialog_refuses(
     assert not events
 
 
+async def test_update_zone_null_list_is_stored_as_empty_list(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data(temp_sensors=["sensor.one"])])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client,
+        "update_zone",
+        entry_id=entry.entry_id,
+        zone_id=zone.zone_id,
+        data={"temp_sensors": None},
+    )
+
+    assert response["success"], response
+    assert entry.subentries[zone.zone_id].data["temp_sensors"] == []
+
+
 async def test_add_zone_refuses_what_the_dialog_refuses(
     hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
 ) -> None:
