@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import date
 from typing import Any, override
 
@@ -28,12 +28,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers.field_visibility import ConditionOperator, FieldCondition
 from homeassistant.helpers.selector import (
-    BooleanSelector,
-    EntitySelector,
-    EntitySelectorConfig,
-    NumberSelector,
-    NumberSelectorConfig,
-    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -43,9 +37,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
-    COMFORT_DELTA_FIELDS,
     COMFORT_FIELDS,
-    COMFORT_HUMIDITY_FIELDS,
     COMFORT_TIME_FIELDS,
     CONF_AQI_SENSOR,
     CONF_BEDROOM,
@@ -60,7 +52,6 @@ from .const import (
     CONF_HANDS_OFF,
     CONF_HOME_WINDOW_SENSORS,
     CONF_HUMIDITY_SENSORS,
-    CONF_MANUAL_PAUSE_H,
     CONF_MIN_GAP,
     CONF_NAME,
     CONF_NOTIFY_MODE,
@@ -83,43 +74,41 @@ from .const import (
     CONF_PRICE_SENSOR,
     CONF_RATE_PERIODS,
     CONF_RATED_KW,
-    CONF_RECOVERY_MIN,
-    CONF_STALE_MIN,
     CONF_TEMP_COMBINE,
     CONF_TEMP_SENSORS,
     CONF_UNIT,
-    CONF_UNOCC_DELAY_MIN,
     CONF_WEATHER,
     CONF_WINDOW_SENSORS,
-    CONF_WRITE_MIN_CHANGE,
-    CONF_WRITE_MIN_INTERVAL_MIN,
     DEFAULT_NOTIFY_MODE,
     DOMAIN,
     MIN_GAP_LIMIT_F,
     NOTIFY_MODE_SCRIPT,
     NOTIFY_MODE_SERVICES,
-    NOTIFY_MODES,
     PRICE_MODE_FLAT,
     PRICE_MODE_SCHEDULE,
     PRICE_MODE_SENSOR,
-    PRICE_MODES,
     SUBENTRY_ZONE,
-    TEMP_COMBINES,
     TITLE,
 )
-from .core.comfort import UNIT_F, defaults_for_unit, temp_delta
+from .core.comfort import defaults_for_unit, temp_delta
 from .settings import core_unit, home_settings, time_str, zone_settings
 from .validation import (
     SECTION_ADVANCED,
     SECTION_COMFORT,
+    ZONE_ADVANCED_KEYS,
     comfort_from_input,
+    comfort_selector,
     empty_home,
     home_from_input,
+    home_selectors,
     is_set,
+    number_selector,
+    unit_label,
     validate_home,
     validate_zone,
     zone_defaults,
     zone_from_input,
+    zone_selectors,
     zone_with_invalid_overrides,
 )
 
@@ -131,20 +120,7 @@ TO_DAY = "to_day"
 # Remove-period form field: the index of the period, as a string.
 REMOVE_PERIOD = "period"
 
-# Notify services that are not a per-target service (send_message needs an
-# entity_id), so they are not offered.
-_NOTIFY_EXCLUDED = frozenset({"send_message"})
 _WEEKDAYS = [str(day) for day in range(7)]  # 0 = Monday
-
-# Entity selector filters.
-_TEMPERATURE = {"domain": "sensor", "device_class": "temperature"}
-_HUMIDITY = {"domain": "sensor", "device_class": "humidity"}
-_POWER_OR_ENERGY = {"domain": "sensor", "device_class": ["power", "energy"]}
-_WINDOW = {"domain": "binary_sensor", "device_class": ["door", "window", "opening"]}
-_OCCUPANCY = {
-    "domain": "binary_sensor",
-    "device_class": ["occupancy", "presence", "motion"],
-}
 
 
 # --- Schema building blocks ---
@@ -172,48 +148,6 @@ def _required(key: str, default: Any = None) -> probatio.Required:
     return probatio.Required(key, default=default)
 
 
-def _entity(*filters: Mapping[str, Any], multiple: bool = False) -> EntitySelector:
-    return EntitySelector(
-        EntitySelectorConfig(filter=[dict(f) for f in filters], multiple=multiple)
-    )
-
-
-def _select(options: Iterable[str], translation_key: str) -> SelectSelector:
-    return SelectSelector(
-        SelectSelectorConfig(
-            options=list(options),
-            translation_key=translation_key,
-            mode=SelectSelectorMode.LIST,
-        )
-    )
-
-
-def _number(
-    *,
-    unit: str | None = None,
-    minimum: float | None = None,
-    maximum: float | None = None,
-    step: float | str = "any",
-) -> NumberSelector:
-    config = NumberSelectorConfig(mode=NumberSelectorMode.BOX, step=step)
-    if unit is not None:
-        config["unit_of_measurement"] = unit
-    if minimum is not None:
-        config["min"] = minimum
-    if maximum is not None:
-        config["max"] = maximum
-    return NumberSelector(config)
-
-
-def _unit_label(unit: str) -> str:
-    """The temperature unit as shown in forms: plain ASCII "F" or "C"."""
-    return "F" if unit == UNIT_F else "C"
-
-
-def _price() -> NumberSelector:
-    return _number(minimum=0)
-
-
 def _is_on(field: str, value: str) -> FieldCondition:
     return {"field": field, "value": value}
 
@@ -239,17 +173,6 @@ def _comfort_defaults(unit: str) -> dict[str, Any]:
     return values
 
 
-def _comfort_selector(name: str, unit: str) -> Any:
-    if name in COMFORT_TIME_FIELDS:
-        return TimeSelector()
-    if name in COMFORT_HUMIDITY_FIELDS:
-        # Range-checked by resolve_settings (comfort_invalid).
-        return _number(unit="%", step=1)
-    if name in COMFORT_DELTA_FIELDS:
-        return _number(unit=_unit_label(unit), minimum=0, step=0.1)
-    return _number(unit=_unit_label(unit), step=0.1)
-
-
 def _comfort_schema(
     unit: str, current: Mapping[str, Any], *, overrides: bool = False
 ) -> probatio.Schema:
@@ -263,7 +186,7 @@ def _comfort_schema(
         else:
             value = current.get(name)
             marker = _required(name, defaults[name] if value is None else value)
-        schema[marker] = _comfort_selector(name, unit)
+        schema[marker] = comfort_selector(name, unit)
     return probatio.Schema(schema)
 
 
@@ -277,17 +200,6 @@ def _stored_home(entry: ConfigEntry) -> dict[str, Any]:
     return home
 
 
-def _notify_service_options(hass: HomeAssistant, current: Iterable[str]) -> list[str]:
-    services = {
-        f"notify.{name}"
-        for name in hass.services.async_services_for_domain("notify")
-        if name not in _NOTIFY_EXCLUDED
-    }
-    # Keep configured services selectable even if not registered right now.
-    services.update(current)
-    return sorted(services)
-
-
 def _home_schema(
     hass: HomeAssistant,
     unit: str,
@@ -295,63 +207,49 @@ def _home_schema(
     *,
     show_comfort: bool = False,
 ) -> probatio.Schema:
+    sel = home_selectors(hass, current)
     return probatio.Schema(
         {
-            _required(CONF_WEATHER, current.get(CONF_WEATHER)): _entity(
-                {"domain": "weather"}
-            ),
-            _required(CONF_PRICE_MODE, current.get(CONF_PRICE_MODE)): _select(
-                PRICE_MODES, CONF_PRICE_MODE
-            ),
+            _required(CONF_WEATHER, current.get(CONF_WEATHER)): sel[CONF_WEATHER],
+            _required(CONF_PRICE_MODE, current.get(CONF_PRICE_MODE)): sel[
+                CONF_PRICE_MODE
+            ],
             _optional(
                 CONF_PRICE_SENSOR,
                 current,
                 visible=_is_on(CONF_PRICE_MODE, PRICE_MODE_SENSOR),
-            ): _entity({"domain": "sensor"}),
+            ): sel[CONF_PRICE_SENSOR],
             _optional(
                 CONF_DEFAULT_PRICE,
                 current,
                 visible=_is_on(CONF_PRICE_MODE, PRICE_MODE_SCHEDULE),
-            ): _price(),
+            ): sel[CONF_DEFAULT_PRICE],
             _optional(
                 CONF_FLAT_PRICE,
                 current,
                 visible=_is_on(CONF_PRICE_MODE, PRICE_MODE_FLAT),
-            ): _price(),
-            _optional(CONF_OUTDOOR_TEMP, current): _entity(_TEMPERATURE),
-            _optional(CONF_OUTDOOR_HUMIDITY, current): _entity(_HUMIDITY),
-            _optional(CONF_AQI_SENSOR, current): _entity({"domain": "sensor"}),
-            _optional(CONF_PEOPLE, current): _entity(
-                {"domain": "person"}, multiple=True
-            ),
+            ): sel[CONF_FLAT_PRICE],
+            _optional(CONF_OUTDOOR_TEMP, current): sel[CONF_OUTDOOR_TEMP],
+            _optional(CONF_OUTDOOR_HUMIDITY, current): sel[CONF_OUTDOOR_HUMIDITY],
+            _optional(CONF_AQI_SENSOR, current): sel[CONF_AQI_SENSOR],
+            _optional(CONF_PEOPLE, current): sel[CONF_PEOPLE],
             _required(
                 CONF_NOTIFY_MODE, current.get(CONF_NOTIFY_MODE) or DEFAULT_NOTIFY_MODE
-            ): _select(NOTIFY_MODES, CONF_NOTIFY_MODE),
+            ): sel[CONF_NOTIFY_MODE],
             _optional(
                 CONF_NOTIFY_SCRIPT,
                 current,
                 visible=_is_on(CONF_NOTIFY_MODE, NOTIFY_MODE_SCRIPT),
-            ): _entity({"domain": "script"}),
+            ): sel[CONF_NOTIFY_SCRIPT],
             _optional(
                 CONF_NOTIFY_SERVICES,
                 current,
                 visible=_is_on(CONF_NOTIFY_MODE, NOTIFY_MODE_SERVICES),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=_notify_service_options(
-                        hass, current.get(CONF_NOTIFY_SERVICES) or []
-                    ),
-                    multiple=True,
-                    mode=SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            _optional(CONF_HANDS_OFF, current): _entity(
-                {"domain": ["input_boolean", "switch", "binary_sensor"]},
-                multiple=True,
-            ),
-            _optional(CONF_HOME_WINDOW_SENSORS, current): _entity(
-                _WINDOW, multiple=True
-            ),
+            ): sel[CONF_NOTIFY_SERVICES],
+            _optional(CONF_HANDS_OFF, current): sel[CONF_HANDS_OFF],
+            _optional(CONF_HOME_WINDOW_SENSORS, current): sel[
+                CONF_HOME_WINDOW_SENSORS
+            ],
             probatio.Required(SECTION_COMFORT): section(
                 _comfort_schema(unit, current), {"collapsed": not show_comfort}
             ),
@@ -364,7 +262,7 @@ def _home_schema(
 _RATE_PERIOD_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_PERIOD_NAME): TextSelector(),
-        probatio.Required(CONF_PERIOD_PRICE): _price(),
+        probatio.Required(CONF_PERIOD_PRICE): number_selector(minimum=0),
         probatio.Required(CONF_PERIOD_WEEKDAYS, default=_WEEKDAYS): SelectSelector(
             SelectSelectorConfig(
                 options=_WEEKDAYS,
@@ -375,10 +273,10 @@ _RATE_PERIOD_SCHEMA = probatio.Schema(
         ),
         probatio.Required(CONF_PERIOD_START): TimeSelector(),
         probatio.Required(CONF_PERIOD_END): TimeSelector(),
-        probatio.Optional(FROM_MONTH): _number(minimum=1, maximum=12, step=1),
-        probatio.Optional(FROM_DAY): _number(minimum=1, maximum=31, step=1),
-        probatio.Optional(TO_MONTH): _number(minimum=1, maximum=12, step=1),
-        probatio.Optional(TO_DAY): _number(minimum=1, maximum=31, step=1),
+        probatio.Optional(FROM_MONTH): number_selector(minimum=1, maximum=12, step=1),
+        probatio.Optional(FROM_DAY): number_selector(minimum=1, maximum=31, step=1),
+        probatio.Optional(TO_MONTH): number_selector(minimum=1, maximum=12, step=1),
+        probatio.Optional(TO_DAY): number_selector(minimum=1, maximum=31, step=1),
     }
 )
 
@@ -658,53 +556,27 @@ class ComfortOptimizerOptionsFlow(_RatePeriodStepMixin, OptionsFlow):
 
 
 def _zone_schema(unit: str, current: Mapping[str, Any]) -> probatio.Schema:
+    sel = zone_selectors(unit)
     advanced = probatio.Schema(
-        {
-            _required(CONF_WRITE_MIN_CHANGE, current[CONF_WRITE_MIN_CHANGE]): _number(
-                unit=_unit_label(unit), minimum=0, step=0.1
-            ),
-            _required(
-                CONF_WRITE_MIN_INTERVAL_MIN, current[CONF_WRITE_MIN_INTERVAL_MIN]
-            ): _number(unit="min", minimum=0, step=1),
-            _required(CONF_MANUAL_PAUSE_H, current[CONF_MANUAL_PAUSE_H]): _number(
-                unit="h", minimum=0, step=0.5
-            ),
-            _required(CONF_UNOCC_DELAY_MIN, current[CONF_UNOCC_DELAY_MIN]): _number(
-                unit="min", minimum=0, step=1
-            ),
-            _required(CONF_RECOVERY_MIN, current[CONF_RECOVERY_MIN]): _number(
-                unit="min", minimum=1, step=1
-            ),
-            _required(CONF_STALE_MIN, current[CONF_STALE_MIN]): _number(
-                unit="min", minimum=1, step=1
-            ),
-        }
+        {_required(key, current[key]): sel[key] for key in ZONE_ADVANCED_KEYS}
     )
     return probatio.Schema(
         {
-            _required(CONF_NAME, current.get(CONF_NAME) or None): TextSelector(),
-            _required(CONF_CLIMATE, current.get(CONF_CLIMATE)): _entity(
-                {"domain": "climate"}
-            ),
-            _optional(CONF_TEMP_SENSORS, current): _entity(
-                _TEMPERATURE, multiple=True
-            ),
-            _required(CONF_TEMP_COMBINE, current[CONF_TEMP_COMBINE]): _select(
-                TEMP_COMBINES, CONF_TEMP_COMBINE
-            ),
-            _optional(CONF_HUMIDITY_SENSORS, current): _entity(
-                _HUMIDITY, multiple=True
-            ),
-            _optional(CONF_POWER_SENSOR, current): _entity(_POWER_OR_ENERGY),
+            _required(CONF_NAME, current.get(CONF_NAME) or None): sel[CONF_NAME],
+            _required(CONF_CLIMATE, current.get(CONF_CLIMATE)): sel[CONF_CLIMATE],
+            _optional(CONF_TEMP_SENSORS, current): sel[CONF_TEMP_SENSORS],
+            _required(CONF_TEMP_COMBINE, current[CONF_TEMP_COMBINE]): sel[
+                CONF_TEMP_COMBINE
+            ],
+            _optional(CONF_HUMIDITY_SENSORS, current): sel[CONF_HUMIDITY_SENSORS],
+            _optional(CONF_POWER_SENSOR, current): sel[CONF_POWER_SENSOR],
             _optional(
                 CONF_RATED_KW, current, visible=_not_exists(CONF_POWER_SENSOR)
-            ): _number(unit="kW", minimum=0.01),
-            _optional(CONF_DEHUMIDIFIER, current): _entity(
-                {"domain": "humidifier", "device_class": "dehumidifier"}
-            ),
+            ): sel[CONF_RATED_KW],
+            _optional(CONF_DEHUMIDIFIER, current): sel[CONF_DEHUMIDIFIER],
             _optional(
                 CONF_DEHUM_POWER_SENSOR, current, visible=_exists(CONF_DEHUMIDIFIER)
-            ): _entity(_POWER_OR_ENERGY),
+            ): sel[CONF_DEHUM_POWER_SENSOR],
             _optional(
                 CONF_DEHUM_RATED_W,
                 current,
@@ -712,18 +584,12 @@ def _zone_schema(unit: str, current: Mapping[str, Any]) -> probatio.Schema:
                     _exists(CONF_DEHUMIDIFIER),
                     _not_exists(CONF_DEHUM_POWER_SENSOR),
                 ],
-            ): _number(unit="W", minimum=1),
-            _optional(CONF_FAN_CONTROL, current): _entity(
-                {"domain": ["select", "fan"]}
-            ),
-            _optional(CONF_WINDOW_SENSORS, current): _entity(_WINDOW, multiple=True),
-            _optional(CONF_OCCUPANCY_SENSORS, current): _entity(
-                _OCCUPANCY, multiple=True
-            ),
-            _required(CONF_BEDROOM, current[CONF_BEDROOM]): BooleanSelector(),
-            _required(CONF_MIN_GAP, current[CONF_MIN_GAP]): _number(
-                unit=_unit_label(unit), step=0.1
-            ),
+            ): sel[CONF_DEHUM_RATED_W],
+            _optional(CONF_FAN_CONTROL, current): sel[CONF_FAN_CONTROL],
+            _optional(CONF_WINDOW_SENSORS, current): sel[CONF_WINDOW_SENSORS],
+            _optional(CONF_OCCUPANCY_SENSORS, current): sel[CONF_OCCUPANCY_SENSORS],
+            _required(CONF_BEDROOM, current[CONF_BEDROOM]): sel[CONF_BEDROOM],
+            _required(CONF_MIN_GAP, current[CONF_MIN_GAP]): sel[CONF_MIN_GAP],
             probatio.Required(SECTION_ADVANCED): section(
                 advanced, {"collapsed": True}
             ),
@@ -783,7 +649,7 @@ class ZoneSubentryFlow(ConfigSubentryFlow):
             errors=errors,
             description_placeholders={
                 "min_gap_max": (
-                    f"{temp_delta(unit, MIN_GAP_LIMIT_F):g} {_unit_label(unit)}"
+                    f"{temp_delta(unit, MIN_GAP_LIMIT_F):g} {unit_label(unit)}"
                 )
             },
         )

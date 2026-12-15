@@ -640,3 +640,125 @@ async def test_refresh_fires_once_per_dashboard(hass: HomeAssistant) -> None:
         "energy",
         "home",
     ]
+
+
+# --- The dialogs' own value rules (validation.check_values) ---
+
+
+@pytest.mark.parametrize(
+    ("data", "field"),
+    [
+        ({"stale_min": 0}, "stale_min"),
+        ({"recovery_min": 0}, "recovery_min"),
+        ({"rated_kw": 0}, "rated_kw"),
+        ({"unocc_delay_min": -1}, "unocc_delay_min"),
+        ({"write_min_change": -0.5}, "write_min_change"),
+        ({"stale_min": "soon"}, "stale_min"),
+        ({"stale_min": True}, "stale_min"),
+        ({"stale_min": None}, "stale_min"),
+        ({"temp_combine": "bogus"}, "temp_combine"),
+        ({"bedroom": "false"}, "bedroom"),
+        ({"temp_sensors": "sensor.one"}, "temp_sensors"),
+        ({"window_sensors": ["not an entity"]}, "window_sensors"),
+        ({"name": 5}, "name"),
+        ({"stale_min": 20, "max_temp": "hot"}, "max_temp"),
+        ({"stale_min": 20, "sleep_start": "noon-ish"}, "sleep_start"),
+        ({"power_sensor": "light.kitchen"}, "power_sensor"),
+    ],
+)
+async def test_update_zone_refuses_what_the_dialog_refuses(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client, data, field
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    before = dict(entry.subentries[zone.zone_id].data)
+    client = await hass_ws_client(hass)
+    events = async_capture_events(hass, "lovelace_updated")
+
+    response = await _call(
+        client, "update_zone", entry_id=entry.entry_id, zone_id=zone.zone_id, data=data
+    )
+
+    assert not response["success"]
+    assert response["error"]["message"] == "invalid_value"
+    assert response["error"]["translation_placeholders"] == {"field": field}
+    assert dict(entry.subentries[zone.zone_id].data) == before
+    assert not events
+
+
+async def test_add_zone_refuses_what_the_dialog_refuses(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client,
+        "add_zone",
+        entry_id=entry.entry_id,
+        data={**ENTRY_ADD, "stale_min": 0},
+    )
+
+    assert response["error"]["message"] == "invalid_value"
+    assert response["error"]["translation_placeholders"] == {"field": "stale_min"}
+    assert len(entry.subentries) == 1
+
+
+@pytest.mark.parametrize(
+    ("values", "field"),
+    [
+        ({"flat_price": -1}, "flat_price"),
+        ({"flat_price": "cheap"}, "flat_price"),
+        ({"price_mode": "bogus"}, "price_mode"),
+        ({"notify_mode": "x"}, "notify_mode"),
+        ({"people": "person.a"}, "people"),
+        ({"hands_off": ["nope"]}, "hands_off"),
+        ({"notify_services": ["notify.not_registered_anywhere"]}, "notify_services"),
+        ({"weather": "light.kitchen"}, "weather"),
+        ({"flat_price": 0.2, "max_temp": "hot"}, "max_temp"),
+    ],
+)
+async def test_update_home_refuses_what_the_dialog_refuses(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client, values, field
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    await setup(hass, entry)
+    before = dict(entry.options)
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client, "update_home", entry_id=entry.entry_id, values=values
+    )
+
+    assert response["error"]["message"] == "invalid_value"
+    assert response["error"]["translation_placeholders"] == {"field": field}
+    assert dict(entry.options) == before
+
+
+async def test_structural_change_rejects_a_non_bool_switch(
+    hass: HomeAssistant, world: World, reload_mock: AsyncMock, hass_ws_client
+) -> None:
+    entry = make_entry(hass, [zone_data()])
+    coordinator = await setup(hass, entry)
+    zone = zone_named(coordinator)
+    client = await hass_ws_client(hass)
+
+    home = await _call(
+        client,
+        "update_home",
+        entry_id=entry.entry_id,
+        values={"flat_price": 0.3, "window_suggestions": "no"},
+    )
+    zone_response = await _call(
+        client,
+        "update_zone",
+        entry_id=entry.entry_id,
+        zone_id=zone.zone_id,
+        data={"stale_min": 20, "comfort_alerts": 0},
+    )
+
+    assert home["error"]["code"] == "invalid_format"
+    assert zone_response["error"]["code"] == "invalid_format"
+    assert entry.options["flat_price"] != 0.3

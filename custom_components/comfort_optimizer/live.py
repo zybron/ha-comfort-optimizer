@@ -42,15 +42,23 @@ def _error(key: str, **placeholders: str) -> ServiceValidationError:
     )
 
 
+def require_loaded(entry: ConfigEntry) -> None:
+    """Refuse a change while the home is unloaded or reloading."""
+    if entry.state is not ConfigEntryState.LOADED:
+        raise _error("not_loaded")
+
+
 def _coordinator(entry: ConfigEntry) -> HomeCoordinator:
     """The running coordinator of `entry`; refuses an unloaded or reloading home."""
+    require_loaded(entry)
     coordinator = getattr(entry, "runtime_data", None)
-    if entry.state is not ConfigEntryState.LOADED or coordinator is None:
+    if coordinator is None:
         raise _error("not_loaded")
     return coordinator
 
 
-def _zone(entry: ConfigEntry, zone_id: str) -> ConfigSubentry:
+def get_zone(entry: ConfigEntry, zone_id: str) -> ConfigSubentry:
+    """The zone subentry `zone_id` of `entry`, or a zone_not_found error."""
     subentry = entry.subentries.get(zone_id)
     if subentry is None or subentry.subentry_type != SUBENTRY_ZONE:
         raise _error("zone_not_found")
@@ -94,16 +102,11 @@ async def async_set_home_values(
     await coordinator.async_apply_settings()
 
 
-async def async_set_zone_values(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    zone_id: str,
-    values: Mapping[str, Any | None],
-) -> None:
-    """Set a zone's comfort overrides; a value of None clears that override."""
-    coordinator = _coordinator(entry)
-    subentry = _zone(entry, zone_id)
-    overrides = dict(subentry.data.get(CONF_OVERRIDES) or {})
+def merged_overrides(
+    current: Mapping[str, Any] | None, values: Mapping[str, Any | None]
+) -> dict[str, Any]:
+    """`current` overrides with `values` applied; a value of None clears that override."""
+    overrides = dict(current or {})
     for name, value in values.items():
         if value is None:
             # None clears an override; a name that is not a comfort field has
@@ -112,13 +115,26 @@ async def async_set_zone_values(
                 overrides.pop(name, None)
         else:
             overrides.update(comfort_from_input({name: value}))
+    return overrides
+
+
+async def async_set_zone_values(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    zone_id: str,
+    values: Mapping[str, Any | None],
+) -> None:
+    """Set a zone's comfort overrides; a value of None clears that override."""
+    coordinator = _coordinator(entry)
+    subentry = get_zone(entry, zone_id)
+    overrides = merged_overrides(subentry.data.get(CONF_OVERRIDES), values)
     await _async_write_overrides(hass, entry, coordinator, subentry, overrides)
 
 
 async def async_reset_zone(hass: HomeAssistant, entry: ConfigEntry, zone_id: str) -> None:
     """Clear all of a zone's comfort overrides."""
     coordinator = _coordinator(entry)
-    await _async_write_overrides(hass, entry, coordinator, _zone(entry, zone_id), {})
+    await _async_write_overrides(hass, entry, coordinator, get_zone(entry, zone_id), {})
 
 
 async def async_set_home_flags(
@@ -145,7 +161,7 @@ async def async_set_zone_flags(
     A name that is not a zone flag is ignored (and never stored).
     """
     coordinator = _coordinator(entry)
-    subentry = _zone(entry, zone_id)
+    subentry = get_zone(entry, zone_id)
     data = {
         **subentry.data,
         **{name: bool(value) for name, value in flags.items() if name in ZONE_FLAGS},

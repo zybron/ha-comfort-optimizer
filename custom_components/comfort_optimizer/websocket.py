@@ -44,7 +44,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.components.lovelace.const import DOMAIN as LOVELACE_DOMAIN
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -68,10 +68,15 @@ from .const import (
     CONF_WINDOW_SENSORS,
     CONF_WINDOW_SUGGESTIONS,
     DOMAIN,
+    MIN_GAP_LIMIT_F,
     PRICE_MODE_SCHEDULE,
     SUBENTRY_ZONE,
 )
+from .core.comfort import temp_delta
 from .live import (
+    get_zone,
+    merged_overrides,
+    require_loaded,
     async_set_home_flags,
     async_set_home_values,
     async_set_zone_flags,
@@ -80,13 +85,20 @@ from .live import (
 from .settings import home_settings, zone_settings
 from .validation import (
     HOME_KEYS,
+    HOME_REQUIRED_KEYS,
     ZONE_KEYS,
+    ZONE_REQUIRED_KEYS,
+    InvalidValue,
+    check_values,
     comfort_from_input,
+    comfort_selector,
     empty_home,
+    home_selectors,
     is_set,
     validate_home,
     validate_zone,
     zone_defaults,
+    zone_selectors,
     zone_with_invalid_overrides,
 )
 
@@ -163,10 +175,10 @@ def _entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
 
 
 def _zone(entry: ConfigEntry, zone_id: str) -> ConfigSubentry:
-    subentry = entry.subentries.get(zone_id)
-    if subentry is None or subentry.subentry_type != SUBENTRY_ZONE:
-        raise _Rejected("zone_not_found", "not_found")
-    return subentry
+    try:
+        return get_zone(entry, zone_id)
+    except ServiceValidationError:
+        raise _Rejected("zone_not_found", "not_found") from None
 
 
 def _json_comfort(settings: Any) -> dict[str, Any]:
@@ -207,13 +219,20 @@ def _describe(hass: HomeAssistant, entry: ConfigEntry, admin: bool) -> dict[str,
     home_entities, zone_entities = _entities(er.async_get(hass), entry)
     unit = entry.data[CONF_UNIT]
     home = home_settings(entry.options, unit)
-    home_device = devices.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    home_device = devices.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id), entry.entry_id
+    )
     zones = []
     for zone_id, subentry in entry.subentries.items():
         if subentry.subentry_type != SUBENTRY_ZONE:
             continue
-        device = devices.async_get_device(
-            identifiers={(DOMAIN, f"{entry.entry_id}_{zone_id}")}
+        # A zone's device links to the home's (via_device_id); look it up as a
+        # main device, then as a child device in case HA files it there.
+        zone_identifier = (DOMAIN, f"{entry.entry_id}_{zone_id}")
+        device = devices.async_get_device_by_identifier(
+            zone_identifier, entry.entry_id
+        ) or devices.async_get_child_device_by_identifier(
+            zone_identifier, entry.entry_id
         )
         zones.append(
             {
@@ -235,6 +254,9 @@ def _describe(hass: HomeAssistant, entry: ConfigEntry, admin: bool) -> dict[str,
         "home_device_id": None if home_device is None else home_device.id,
         "home_entities": home_entities,
         "zones": zones,
+        # The keys of a stored zone, and the least min gap the dialog refuses.
+        "zone_keys": list(ZONE_KEYS),
+        "min_gap_limit": temp_delta(unit, MIN_GAP_LIMIT_F),
         # A new zone's settings, so the add-zone sheet starts where the dialog does.
         "zone_defaults": {
             key: value
@@ -268,9 +290,11 @@ async def ws_get(
     for entry in entries:
         try:
             described.append(_describe(hass, entry, admin))
-        except ValueError:
+        except Exception:  # noqa: BLE001 - one bad home must not fail the whole list
             _LOGGER.warning(
-                "The settings of %s are invalid; not listed in full", entry.title
+                "The settings of %s are invalid; not listed in full",
+                entry.title,
+                exc_info=True,
             )
             # Such an entry has no home or zones: the frontend must handle an
             # entry that is only {entry_id, title, error}.
@@ -331,13 +355,42 @@ def async_fire_pending_refresh(hass: HomeAssistant, entry_id: str) -> None:
 
 def _require_loaded(entry: ConfigEntry) -> None:
     """Refuse a live change while the home is unloaded or reloading."""
-    if entry.state is not ConfigEntryState.LOADED:
-        raise _Rejected("not_loaded")
+    try:
+        require_loaded(entry)
+    except ServiceValidationError as err:
+        raise _live_error(err) from None
 
 
 def _require_bool_flags(flags: dict[str, Any]) -> None:
     if not all(isinstance(value, bool) for value in flags.values()):
         raise TypeError("a notification switch must be true or false")
+
+
+def _check(
+    selectors: dict[str, Any], values: dict[str, Any], required: tuple[str, ...]
+) -> dict[str, Any]:
+    """`values` checked with the dialogs' selectors (validation.check_values)."""
+    try:
+        return check_values(selectors, values, required)
+    except InvalidValue as err:
+        raise _Rejected("invalid_value", placeholders={"field": err.key}) from None
+
+
+def _check_zone_values(
+    unit: str, structural: dict[str, Any], comfort: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The submitted zone values checked with the dialog's selectors."""
+    if structural.get(CONF_CLIMATE, "") is None:
+        raise _Rejected("entity_not_found")
+    checked = _check(
+        {
+            **zone_selectors(unit),
+            **{name: comfort_selector(name, unit) for name in COMFORT_FIELDS},
+        },
+        {**structural, **comfort},
+        ZONE_REQUIRED_KEYS,
+    )
+    return {k: checked[k] for k in structural}, {k: checked[k] for k in comfort}
 
 
 def _clean_home_value(key: str, value: Any) -> Any:
@@ -378,7 +431,9 @@ async def _update_home(
 ) -> None:
     flags = {k: values[k] for k in (CONF_WINDOW_SUGGESTIONS,) if k in values}
     comfort = {k: v for k, v in values.items() if k in COMFORT_FIELDS}
-    structural = {k: _clean_home_value(k, v) for k, v in values.items() if k in HOME_KEYS}
+    structural = {
+        k: _clean_home_value(k, v) for k, v in values.items() if k in HOME_KEYS
+    }
     unit = entry.data[CONF_UNIT]
     # A home that is not loaded has no update listener to reload it, so a
     # change could not refresh the dashboards either.
@@ -397,6 +452,20 @@ async def _update_home(
         return
 
     stored = {**empty_home(), **entry.options}
+    if structural.get(CONF_WEATHER, "") is None:
+        raise _Rejected("entity_not_found")
+    # The dialog's own rules for every submitted value; its stored form.
+    _require_bool_flags(flags)
+    checked = _check(
+        {
+            **home_selectors(hass, stored),
+            **{name: comfort_selector(name, unit) for name in COMFORT_FIELDS},
+        },
+        {**structural, **comfort},
+        HOME_REQUIRED_KEYS,
+    )
+    structural = {k: checked[k] for k in structural}
+    comfort = {k: checked[k] for k in comfort}
     home = {**stored, **structural, **comfort_from_input(comfort)}
     for key in HOME_KEYS:
         if isinstance(home[key], list):
@@ -424,7 +493,7 @@ async def _update_home(
         **entry.options,
         **structural,
         **comfort_from_input(comfort),
-        **{k: bool(v) for k, v in flags.items()},
+        **flags,
     }
     was_marked = _mark_refresh(hass, entry.entry_id)
     if not hass.config_entries.async_update_entry(entry, options=options):
@@ -479,6 +548,10 @@ async def ws_add_zone(
         entry = _entry(hass, msg["entry_id"])
         _require_loaded(entry)
         structural, comfort, flags = _split_zone(msg["data"])
+        _require_bool_flags(flags)
+        structural, comfort = _check_zone_values(
+            entry.data[CONF_UNIT], structural, comfort
+        )
         zone = {
             **dict.fromkeys(ZONE_KEYS),
             **zone_defaults(entry.data[CONF_UNIT]),
@@ -490,7 +563,7 @@ async def ws_add_zone(
         zone[CONF_OVERRIDES] = comfort_from_input(comfort)
         _validate_zone(hass, entry, zone, None)
         if flags:
-            zone.update({k: bool(v) for k, v in flags.items()})
+            zone.update(flags)
     except _Rejected as err:
         _send_rejected(connection, msg["id"], err)
         return
@@ -524,29 +597,29 @@ async def ws_update_zone(
         subentry = _zone(entry, msg["zone_id"])
         _require_loaded(entry)
         structural, comfort, flags = _split_zone(msg["data"])
+        # Everything is checked before the first write: no partial change.
+        _require_bool_flags(flags)
         if not structural:
-            # Everything is checked before the first write: no partial change.
-            _require_bool_flags(flags)
             try:
                 if comfort:
-                    await async_set_zone_values(hass, entry, subentry.subentry_id, comfort)
+                    await async_set_zone_values(
+                        hass, entry, subentry.subentry_id, comfort
+                    )
                 if flags:
                     await async_set_zone_flags(hass, entry, subentry.subentry_id, flags)
             except ServiceValidationError as err:
                 raise _live_error(err) from None
             connection.send_result(msg["id"])
             return
-        overrides = dict(subentry.data.get(CONF_OVERRIDES) or {})
-        for name, value in comfort.items():
-            if value is None:
-                overrides.pop(name, None)
-            else:
-                overrides.update(comfort_from_input({name: value}))
+        structural, comfort = _check_zone_values(
+            entry.data[CONF_UNIT], structural, comfort
+        )
+        overrides = merged_overrides(subentry.data.get(CONF_OVERRIDES), comfort)
         zone = {
             **subentry.data,
             **structural,
             CONF_OVERRIDES: overrides,
-            **{k: bool(v) for k, v in flags.items()},
+            **flags,
         }
         _validate_zone(hass, entry, zone, subentry.subentry_id)
     except _Rejected as err:

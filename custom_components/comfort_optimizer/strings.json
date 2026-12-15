@@ -578,6 +578,9 @@
     },
     "entry_not_found": {
       "message": "This Comfort Optimizer home was not found."
+    },
+    "invalid_value": {
+      "message": "This value is not allowed here. Check its type and range."
     }
   }
 }

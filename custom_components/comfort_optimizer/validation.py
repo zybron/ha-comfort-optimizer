@@ -6,15 +6,30 @@ entities), so that every way of changing the config gives the same errors.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TimeSelector,
+)
 
 from .const import (
+    COMFORT_DELTA_FIELDS,
     COMFORT_FIELDS,
+    COMFORT_HUMIDITY_FIELDS,
     COMFORT_TIME_FIELDS,
     CONF_AQI_SENSOR,
     CONF_BEDROOM,
@@ -66,11 +81,14 @@ from .const import (
     DEFAULT_WRITE_MIN_INTERVAL_MIN,
     MIN_GAP_LIMIT_F,
     NOTIFY_MODE_SCRIPT,
+    NOTIFY_MODES,
     PRICE_MODE_SCHEDULE,
     PRICE_MODE_SENSOR,
+    PRICE_MODES,
     SUBENTRY_ZONE,
+    TEMP_COMBINES,
 )
-from .core.comfort import temp_delta
+from .core.comfort import UNIT_F, temp_delta
 from .core.prices import parse_forecast_attributes
 from .settings import home_settings, time_str, zone_settings
 
@@ -114,7 +132,7 @@ _ZONE_LIST_KEYS = (
     CONF_WINDOW_SENSORS,
     CONF_OCCUPANCY_SENSORS,
 )
-_ZONE_ADVANCED_KEYS = (
+ZONE_ADVANCED_KEYS = (
     CONF_WRITE_MIN_CHANGE,
     CONF_WRITE_MIN_INTERVAL_MIN,
     CONF_MANUAL_PAUSE_H,
@@ -134,8 +152,226 @@ ZONE_KEYS = (
     CONF_MIN_GAP,
     *_ZONE_SINGLE_KEYS,
     *_ZONE_LIST_KEYS,
-    *_ZONE_ADVANCED_KEYS,
+    *ZONE_ADVANCED_KEYS,
 )
+
+
+# --- Selectors: the one rule set for every value of the home and zone ---
+#
+# The dialogs build their forms from these selectors, and the websocket
+# commands (the dashboard) check every submitted value with the very same
+# selector, so the dashboard cannot save a value the dialogs refuse.
+
+# Notify services that are not a per-target service (send_message needs an
+# entity_id), so they are not offered.
+_NOTIFY_EXCLUDED = frozenset({"send_message"})
+
+# Entity selector filters.
+_TEMPERATURE = {"domain": "sensor", "device_class": "temperature"}
+_HUMIDITY = {"domain": "sensor", "device_class": "humidity"}
+_POWER_OR_ENERGY = {"domain": "sensor", "device_class": ["power", "energy"]}
+_WINDOW = {"domain": "binary_sensor", "device_class": ["door", "window", "opening"]}
+_OCCUPANCY = {
+    "domain": "binary_sensor",
+    "device_class": ["occupancy", "presence", "motion"],
+}
+
+# The keys that always have a value (the others may be blank, which is None).
+HOME_REQUIRED_KEYS = (CONF_WEATHER, CONF_PRICE_MODE, CONF_NOTIFY_MODE)
+ZONE_REQUIRED_KEYS = (
+    CONF_NAME,
+    CONF_CLIMATE,
+    CONF_TEMP_COMBINE,
+    CONF_BEDROOM,
+    CONF_MIN_GAP,
+    *ZONE_ADVANCED_KEYS,
+)
+
+
+class InvalidValue(ValueError):
+    """A submitted value that the dialog's selector for `key` refuses."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def entity_selector(*filters: Mapping[str, Any], multiple: bool = False) -> EntitySelector:
+    """An entity picker with the given filters."""
+    return EntitySelector(
+        EntitySelectorConfig(filter=[dict(f) for f in filters], multiple=multiple)
+    )
+
+
+def select_selector(options: Iterable[str], translation_key: str) -> SelectSelector:
+    """A list of options."""
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=list(options),
+            translation_key=translation_key,
+            mode=SelectSelectorMode.LIST,
+        )
+    )
+
+
+def number_selector(
+    *,
+    unit: str | None = None,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    step: float | str = "any",
+) -> NumberSelector:
+    """A number box."""
+    config = NumberSelectorConfig(mode=NumberSelectorMode.BOX, step=step)
+    if unit is not None:
+        config["unit_of_measurement"] = unit
+    if minimum is not None:
+        config["min"] = minimum
+    if maximum is not None:
+        config["max"] = maximum
+    return NumberSelector(config)
+
+
+def unit_label(unit: str) -> str:
+    """The temperature unit as shown in forms: plain ASCII "F" or "C"."""
+    return "F" if unit == UNIT_F else "C"
+
+
+def comfort_selector(name: str, unit: str) -> Any:
+    """The selector of one comfort setting."""
+    if name in COMFORT_TIME_FIELDS:
+        return TimeSelector()
+    if name in COMFORT_HUMIDITY_FIELDS:
+        # Range-checked by resolve_settings (comfort_invalid).
+        return number_selector(unit="%", step=1)
+    if name in COMFORT_DELTA_FIELDS:
+        return number_selector(unit=unit_label(unit), minimum=0, step=0.1)
+    return number_selector(unit=unit_label(unit), step=0.1)
+
+
+def notify_service_options(hass: HomeAssistant, current: Iterable[str]) -> list[str]:
+    """The notify services to choose from (the configured ones stay selectable)."""
+    services = {
+        f"notify.{name}"
+        for name in hass.services.async_services_for_domain("notify")
+        if name not in _NOTIFY_EXCLUDED
+    }
+    services.update(current)
+    return sorted(services)
+
+
+def home_selectors(hass: HomeAssistant, current: Mapping[str, Any]) -> dict[str, Any]:
+    """The selector of every home key (`current` is the stored home)."""
+    return {
+        CONF_WEATHER: entity_selector({"domain": "weather"}),
+        CONF_PRICE_MODE: select_selector(PRICE_MODES, CONF_PRICE_MODE),
+        CONF_PRICE_SENSOR: entity_selector({"domain": "sensor"}),
+        CONF_DEFAULT_PRICE: number_selector(minimum=0),
+        CONF_FLAT_PRICE: number_selector(minimum=0),
+        CONF_OUTDOOR_TEMP: entity_selector(_TEMPERATURE),
+        CONF_OUTDOOR_HUMIDITY: entity_selector(_HUMIDITY),
+        CONF_AQI_SENSOR: entity_selector({"domain": "sensor"}),
+        CONF_PEOPLE: entity_selector({"domain": "person"}, multiple=True),
+        CONF_NOTIFY_MODE: select_selector(NOTIFY_MODES, CONF_NOTIFY_MODE),
+        CONF_NOTIFY_SCRIPT: entity_selector({"domain": "script"}),
+        CONF_NOTIFY_SERVICES: SelectSelector(
+            SelectSelectorConfig(
+                options=notify_service_options(
+                    hass, current.get(CONF_NOTIFY_SERVICES) or []
+                ),
+                multiple=True,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        CONF_HANDS_OFF: entity_selector(
+            {"domain": ["input_boolean", "switch", "binary_sensor"]}, multiple=True
+        ),
+        CONF_HOME_WINDOW_SENSORS: entity_selector(_WINDOW, multiple=True),
+    }
+
+
+def zone_selectors(unit: str) -> dict[str, Any]:
+    """The selector of every zone key but the overrides."""
+    label = unit_label(unit)
+    return {
+        CONF_NAME: TextSelector(),
+        CONF_CLIMATE: entity_selector({"domain": "climate"}),
+        CONF_TEMP_SENSORS: entity_selector(_TEMPERATURE, multiple=True),
+        CONF_TEMP_COMBINE: select_selector(TEMP_COMBINES, CONF_TEMP_COMBINE),
+        CONF_HUMIDITY_SENSORS: entity_selector(_HUMIDITY, multiple=True),
+        CONF_POWER_SENSOR: entity_selector(_POWER_OR_ENERGY),
+        CONF_RATED_KW: number_selector(unit="kW", minimum=0.01),
+        CONF_DEHUMIDIFIER: entity_selector(
+            {"domain": "humidifier", "device_class": "dehumidifier"}
+        ),
+        CONF_DEHUM_POWER_SENSOR: entity_selector(_POWER_OR_ENERGY),
+        CONF_DEHUM_RATED_W: number_selector(unit="W", minimum=1),
+        CONF_FAN_CONTROL: entity_selector({"domain": ["select", "fan"]}),
+        CONF_WINDOW_SENSORS: entity_selector(_WINDOW, multiple=True),
+        CONF_OCCUPANCY_SENSORS: entity_selector(_OCCUPANCY, multiple=True),
+        CONF_BEDROOM: BooleanSelector(),
+        CONF_MIN_GAP: number_selector(unit=label, step=0.1),
+        CONF_WRITE_MIN_CHANGE: number_selector(unit=label, minimum=0, step=0.1),
+        CONF_WRITE_MIN_INTERVAL_MIN: number_selector(unit="min", minimum=0, step=1),
+        CONF_MANUAL_PAUSE_H: number_selector(unit="h", minimum=0, step=0.5),
+        CONF_UNOCC_DELAY_MIN: number_selector(unit="min", minimum=0, step=1),
+        CONF_RECOVERY_MIN: number_selector(unit="min", minimum=1, step=1),
+        CONF_STALE_MIN: number_selector(unit="min", minimum=1, step=1),
+    }
+
+
+def _check_domains(selector: EntitySelector, value: Any) -> None:
+    """Refuse an entity outside the domains the picker offers.
+
+    The selector itself does not check them (only the form's picker limits the
+    choice), so a command that skips the form is held to them here.
+    """
+    domains: set[str] = set()
+    for item in selector.config.get("filter") or []:
+        domain = item.get("domain")
+        if domain is not None:
+            domains.update([domain] if isinstance(domain, str) else domain)
+    if not domains:
+        return
+    for entity_id in value if isinstance(value, list) else [value]:
+        if entity_id.split(".", 1)[0] not in domains:
+            raise ValueError(entity_id)
+
+
+def check_values(
+    selectors: Mapping[str, Any],
+    values: Mapping[str, Any],
+    required: Iterable[str],
+) -> dict[str, Any]:
+    """`values` as the dialog would store them, or raise InvalidValue(key).
+
+    Each value goes through the dialog's selector for its key. A blank value
+    (None) is allowed for the keys that are not `required`. Beyond the
+    selector, a list key must be a list, a switch must be a bool, a number
+    must not be one (a selector would coerce "false" or True), and an entity
+    must be in a domain its picker offers.
+    """
+    required = frozenset(required)
+    checked: dict[str, Any] = {}
+    for key, value in values.items():
+        if value is None and key not in required:
+            checked[key] = None
+            continue
+        selector = selectors[key]
+        try:
+            if isinstance(selector, BooleanSelector):
+                if not isinstance(value, bool):
+                    raise ValueError(key)
+            elif isinstance(value, bool) and isinstance(selector, NumberSelector):
+                raise ValueError(key)
+            if selector.config.get("multiple") and not isinstance(value, list):
+                raise ValueError(key)
+            checked[key] = selector(value)
+            if isinstance(selector, EntitySelector):
+                _check_domains(selector, checked[key])
+        except Exception:  # noqa: BLE001 - any refusal of the selector
+            raise InvalidValue(key) from None
+    return checked
 
 
 def is_set(value: Any) -> bool:
@@ -304,7 +540,7 @@ def zone_from_input(
     for key in _ZONE_LIST_KEYS:
         zone[key] = list(user_input.get(key) or [])
     advanced = user_input[SECTION_ADVANCED]
-    for key in _ZONE_ADVANCED_KEYS:
+    for key in ZONE_ADVANCED_KEYS:
         zone[key] = advanced[key]
     zone[CONF_OVERRIDES] = dict(overrides)
     return zone
