@@ -75,6 +75,11 @@ Optimizer strategy, give it a name and save. In storage mode the integration
 registers its bundle as a Lovelace resource itself; in YAML mode it logs the
 resource line to add.
 
+Upgrade note: registering the resource writes `.storage/lovelace_resources`,
+so if your Home Assistant configuration is kept in git (for example with
+git-ha-ppens), that file shows up as a change the first time the integration
+starts after upgrading to 0.2.0, and gets committed.
+
 - **Home card:** the Enabled switch, status, Cost today, Est. saved and the
   windows state, the Window suggestions switch, quiet hours (shown), and the
   home's comfort defaults with a stepper for each temperature and the

@@ -37,7 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented: the comfort alert ignores quiet hours (it is urgent); only the
   window notices follow them. This was already the behavior.
 - Config validation is shared by the dialogs, the live entities and the
-  websocket API.
+  websocket API. The dashboard now checks every value with the dialogs' own
+  selectors (range, type, options and entity type) and shows a refused value
+  under its field, so it can no longer save, for example, a stale time of 0.
+- The dashboard refreshes by itself after a zone is added or removed (the
+  refresh event is now sent for every dashboard, not only the default one).
+- Saving the Configure dialog or a zone's Reconfigure dialog no longer turns
+  the Window suggestions or Comfort alerts switch back on.
+- A failure while estimating Est. saved is logged and never affects control.
+- The dashboard files being served, or the resource registered, failing no
+  longer stops the home from being set up.
 
 ## [0.1.4] - 2026-12-05
 
