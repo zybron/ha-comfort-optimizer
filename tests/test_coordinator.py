@@ -1213,6 +1213,10 @@ async def test_climate_swap_keeps_the_model_as_low_confidence(
     assert sum("climate entity changed" in r.getMessage() for r in caplog.records) == 1
 
 
+# Flake note: failed once (fit_thermal call_count 2) in a full-suite run that
+# crossed local midnight; passes alone and in 4 repeat runs of this file. Not
+# reproduced, cause unknown. Suspect a leftover timer or task from an earlier
+# test firing the refit a second time; call_args_list was not captured.
 async def test_daily_refit_at_0330(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, world: World, hass_storage: dict
 ) -> None:
