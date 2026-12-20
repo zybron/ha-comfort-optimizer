@@ -134,6 +134,7 @@ def test_types_are_frozen_with_the_documented_fields():
         "min_gap",
         "step",
         "prev_mode",
+        "mass",
     ]
     assert [f.name for f in dataclasses.fields(PlanStep)] == [
         "t",
@@ -1413,3 +1414,39 @@ def test_absurdly_wide_limits_are_rejected():
     message = "limits span too many degrees to plan: -1000000 to 1000000"
     with pytest.raises(ValueError, match=re.escape(message)):
         plan_zone(_inp(4, limits=limits))
+
+
+# --- stored heat --------------------------------------------------------------
+
+
+def _heat_params(b: float = 0.15) -> ThermalParams:
+    return dataclasses.replace(_params(), b=b)
+
+
+def test_stored_heat_is_ignored_without_b_or_without_a_mass():
+    plain = plan_zone(_inp())
+    assert plan_zone(_inp(mass=90.0)) == plain
+    assert plan_zone(_inp(params=_heat_params())) == plain
+
+
+def test_a_warm_mass_warms_the_first_predicted_state():
+    cool = plan_zone(_inp(params=_heat_params(), mass=74.0))
+    warm = plan_zone(_inp(params=_heat_params(), mass=79.0))
+    assert cool.steps[0].e_cool == warm.steps[0].e_cool == 0.0
+    assert warm.steps[1].t_pred - cool.steps[1].t_pred == pytest.approx(0.75)
+
+
+def test_a_warm_mass_needs_less_heating_on_a_cold_night():
+    kw = {"t_in": 70.5, "t_out": [35.0] * 48, "precondition_limit": 72.0}
+    plain = plan_zone(_inp(**kw))
+    warm = plan_zone(_inp(params=_heat_params(), mass=76.0, **kw))
+    assert sum(s.e_heat for s in warm.steps) < sum(s.e_heat for s in plain.steps)
+
+
+def test_a_mass_without_usable_params_still_plans():
+    assert plan_zone(_inp(params=None, mass=80.0)) == plan_zone(_inp(params=None))
+
+
+def test_a_mass_that_is_not_a_number_is_refused():
+    with pytest.raises(ValueError, match="mass"):
+        plan_zone(_inp(mass=math.nan))

@@ -166,6 +166,7 @@ class PlanInput:
     `supports_range` is True for a thermostat with a heat/cool range, and
     `min_gap` (>= 0) is the smallest low-to-high gap it accepts. `prev_mode`
     is the HVAC mode last set ("cool", "heat" or "heat_cool"), or None.
+    `mass` is the stored-heat temperature now (`model.stored_heat`), or None.
     Temperatures are in `unit`.
     """
 
@@ -181,6 +182,7 @@ class PlanInput:
     min_gap: float
     step: timedelta = timedelta(minutes=15)
     prev_mode: str | None = None
+    mass: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

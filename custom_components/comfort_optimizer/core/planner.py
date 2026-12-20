@@ -99,7 +99,7 @@ from typing import Any
 import numpy as np
 
 from .comfort import temp_delta
-from .model import STEP, margin_for, predict_step
+from .model import STEP, margin_for, next_mass, predict_step
 from .types import ComfortLimits, Plan, PlanInput, PlanStep, ThermalParams
 from .validation import (
     UNIT_C,
@@ -180,6 +180,7 @@ class _Input:
     min_gap: float
     step: timedelta
     prev_mode: str | None
+    mass: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +194,7 @@ class _Model:
     max_cool_kwh: float
     max_heat_kwh: float
     margin: float
+    b: float = 0.0  # pull toward the stored heat
 
 
 # --- validation ---------------------------------------------------------------
@@ -288,6 +290,7 @@ def _check_input(inp: Any) -> _Input:
     t_out = _series(inp.t_out, "t_out", n)
     prices = _series(inp.prices, "prices", n)
     params = _check_params(inp.params)
+    mass = None if inp.mass is None else check_finite(inp.mass, "mass")
     return _Input(
         start=inp.start,
         tz=tz,
@@ -303,6 +306,7 @@ def _check_input(inp: Any) -> _Input:
         min_gap=min_gap,
         step=step,
         prev_mode=prev,
+        mass=mass,
     )
 
 
@@ -314,7 +318,8 @@ def _model(params: ThermalParams | None, unit: str) -> _Model:
 
     Unusable: a wrong-signed c_cool / c_heat (cooling would warm the house),
     `a` outside [0, 1) (the drift toward outdoors would be reversed or
-    overshoot), or a non-finite `a` or `g`.
+    overshoot), or a non-finite `a` or `g`. The stored-heat pull `b` is
+    dropped (0) unless it is positive and `a` + `b` stays below 1.
     """
     a = finite_float(params.a) if params is not None else None
     g = finite_float(params.g) if params is not None else None
@@ -326,7 +331,9 @@ def _model(params: ThermalParams | None, unit: str) -> _Model:
         and params.c_cool < 0
         and params.c_heat > 0
     ):
+        b = finite_float(params.b)
         return _Model(
+            b=b if b is not None and b > 0 and a + b < 1 else 0.0,
             a=a,
             g=g,
             c_cool=float(params.c_cool),
@@ -432,6 +439,9 @@ class _Problem:
     `bounded` False drops the pre-conditioning bound (the I1 re-solve).
     """
 
+    # stage() reads the stored heat from its argument, so that the program
+    # can use a fixed path and the rollout the temperatures it reaches.
+
     def __init__(self, c: _Input, m: _Model, grid: np.ndarray, bounded: bool) -> None:
         self.c, self.m, self.grid = c, m, grid
         self.res = GRID_STEP[c.unit]
@@ -456,7 +466,9 @@ class _Problem:
             self.cool_floor = np.full(lo.size, -np.inf)
             self.heat_ceiling = np.full(lo.size, np.inf)
 
-    def stage(self, k: int, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def stage(
+        self, k: int, t: np.ndarray, mass: float | None
+    ) -> tuple[np.ndarray, np.ndarray]:
         """(next temperature, stage cost) of step k from temperatures `t`.
 
         `t` has shape (..., 1) and the results (..., actions): the energy
@@ -467,7 +479,7 @@ class _Problem:
         limit).
         """
         m, c = self.m, self.c
-        t_next = predict_step(m, t, c.t_out[k], self.e_cool, self.e_heat)
+        t_next = predict_step(m, t, c.t_out[k], self.e_cool, self.e_heat, mass)
         j = k + 1
         lo, hi, band_lo, band_hi = (b[j] for b in self.bounds)
         outside = np.maximum(lo - t_next, 0) + np.maximum(t_next - hi, 0)
@@ -493,8 +505,9 @@ class _Problem:
         Temperatures beyond the grid take the value at its edge.
         """
         grid = self.grid
-        pos = (np.clip(t, grid[0], grid[-1]) - grid[0]) / self.res
-        i0 = np.clip(np.floor(pos).astype(np.intp), 0, grid.size - 2)
+        # minimum/maximum rather than np.clip, which costs much more per call.
+        pos = (np.minimum(np.maximum(t, grid[0]), grid[-1]) - grid[0]) / self.res
+        i0 = np.minimum(np.floor(pos).astype(np.intp), grid.size - 2)
         w = pos - i0
         cols = np.arange(value.shape[1])
         return (1 - w) * value[i0, cols] + w * value[i0 + 1, cols]
@@ -505,15 +518,41 @@ class _Problem:
         return np.argmax(total <= best + _TIE, axis=-1)
 
 
+def _mass_path(mass: float, temps: list[float]) -> list[float]:
+    """The stored heat at the start of every step, along the states `temps`."""
+    path = [mass]
+    for t in temps[1:-1]:
+        path.append(next_mass(path[-1], t))
+    return path
+
+
 def _solve(c: _Input, m: _Model, grid: np.ndarray, bounded: bool) -> _Solution:
-    """Backward pass over the grid, then a continuous rollout from t_in."""
+    """Plan with the stored heat, if the model has it.
+
+    Making it a state of the program would multiply the cost, so the program
+    uses a path computed beforehand: first holding the current temperature,
+    then following the temperatures that first pass predicts.
+    """
+    mass = c.mass if m.b > 0 else None
+    n = c.t_out.size
     p = _Problem(c, m, grid, bounded)
+    if mass is None:
+        return _pass(p, [None] * n, None)
+    first = _pass(p, _mass_path(mass, [c.t_in] * (n + 1)), mass)
+    return _pass(p, _mass_path(mass, first.states), mass)
+
+
+def _pass(
+    p: _Problem, path: list[float] | list[None], mass: float | None
+) -> _Solution:
+    """Backward pass over the grid, then a continuous rollout from t_in."""
+    c, grid = p.c, p.grid
     n = c.t_out.size
     n_act = p.kind.size
     # values[k][g, prev]: the best cost from step k on, from grid point g.
     values = [np.zeros((grid.size, n_act))] * (n + 1)
     for k in range(n - 1, -1, -1):
-        t_next, cost = p.stage(k, grid[:, None])  # (G, act)
+        t_next, cost = p.stage(k, grid[:, None], path[k])  # (G, act)
         q = cost + p.lookup(values[k + 1], t_next)
         total = q[:, None, :] + p.change[None, :, :]  # (G, prev, act)
         choice = p.choose(total)
@@ -524,9 +563,11 @@ def _solve(c: _Input, m: _Model, grid: np.ndarray, bounded: bool) -> _Solution:
     states = [t]
     actions = []
     for k in range(n):
-        t_next, cost = p.stage(k, np.array([t]))
+        t_next, cost = p.stage(k, np.array([t]), mass)
         total = cost + p.lookup(values[k + 1], t_next) + p.change[prev]
         a = int(p.choose(total))
+        if mass is not None:
+            mass = next_mass(mass, float(t_next[a]))
         t = float(t_next[a])
         prev = a
         actions.append(a)
