@@ -604,3 +604,69 @@ def test_predict_step_adds_the_stored_heat_term_only_when_given_a_mass():
     without = predict_step(p, 70.0, 70.0, 0.0, 0.0)
     assert without == pytest.approx(70.0)
     assert predict_step(p, 70.0, 70.0, 0.0, 0.0, mass=80.0) == pytest.approx(71.0)
+
+
+# --- fitting the stored-heat term ---------------------------------------------
+
+
+def heat_samples(b: float, *, days: int = 20, unit: str = UNIT_F) -> list[Sample]:
+    """Exact samples of a house with stored heat, with a cold spell at the end."""
+    steps = days * DAY
+    rng = np.random.default_rng(SEED)
+    cold = [20.0 if k >= (days - 5) * DAY else 0.0 for k in range(steps)]
+    t_out = [_t_out(k * SUB, 55.0, 90.0) - cold[k] for k in range(steps)]
+    hours = [(k % DAY) / 4 for k in range(steps)]
+    e_cool = [rng.uniform(0.2, 0.8) if 12 <= h < 20 else 0.0 for h in hours]
+    e_heat = [rng.uniform(0.2, 0.8) if h < 6 else 0.0 for h in hours]
+    p = params(b=b)
+    t_in = [73.0]
+    mass = 73.0
+    for k in range(steps - 1):
+        t_next = predict_step(
+            p,
+            t_in[k],
+            (t_out[k] + t_out[k + 1]) / 2,
+            (e_cool[k] + e_cool[k + 1]) / 2,
+            (e_heat[k] + e_heat[k + 1]) / 2,
+            mass=mass,
+        )
+        t_in.append(t_next)
+        mass = next_mass(mass, t_next)
+    if unit == UNIT_C:
+        t_in = [(t - 32) * 5 / 9 for t in t_in]
+        t_out = [(t - 32) * 5 / 9 for t in t_out]
+    return [_sample(k, t_in[k], t_out[k], e_cool[k], e_heat[k]) for k in range(steps)]
+
+
+def test_fit_recovers_the_stored_heat_of_a_house_that_has_it():
+    p = fit_thermal(heat_samples(0.15), NOW)
+    assert p.b == pytest.approx(0.15, abs=0.02)
+    assert p.rmse < 0.5 * p.rmse_simple
+
+
+def test_fit_without_stored_heat_is_no_worse_than_before():
+    p = fit_thermal(heat_samples(0.0), NOW)
+    assert p.b == 0.0 or p.rmse <= p.rmse_simple + 0.05
+
+
+def test_fit_never_uses_a_negative_stored_heat_term():
+    p = fit_thermal(heat_samples(-0.005), NOW)
+    assert p.b == 0.0
+    assert p.rmse == p.rmse_simple
+
+
+def test_stored_heat_fit_is_the_same_in_celsius():
+    f = fit_thermal(heat_samples(0.15), NOW)
+    c = fit_thermal(heat_samples(0.15, unit=UNIT_C), NOW, unit=UNIT_C)
+    assert c.b > 0.1
+    assert c.b == pytest.approx(f.b, abs=0.02)
+    assert c.rmse == pytest.approx(f.rmse * 5 / 9, abs=0.02)
+
+
+def test_rollout_does_not_use_indoor_readings_inside_the_window():
+    samples = heat_samples(0.15, days=3)[:17]
+    changed = [samples[0]] + [
+        dataclasses.replace(s, t_in=s.t_in + 3) for s in samples[1:-1]
+    ] + [samples[-1]]
+    p = params(b=0.15)
+    assert rollout_rmse(p, changed) == pytest.approx(rollout_rmse(p, samples))

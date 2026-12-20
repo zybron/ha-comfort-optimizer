@@ -109,6 +109,7 @@ class _Series:
     t_out_c: np.ndarray
     e_cool_c: np.ndarray
     e_heat_c: np.ndarray
+    mass: np.ndarray  # stored heat at every sample
 
 
 def _usable(
@@ -197,6 +198,7 @@ def _series(samples: Sequence[Sample]) -> _Series:
         t_out_c=_centred(t_out),
         e_cool_c=_centred(e_cool),
         e_heat_c=_centred(e_heat),
+        mass=_masses(times, t_in),
     )
 
 
@@ -337,9 +339,6 @@ def fit_thermal(
         c_cool, c_heat = PLACEHOLDER_C_COOL, PLACEHOLDER_C_HEAT
         max_cool = max_heat = 0.0
         low = True
-    if c_cool >= 0 or c_heat <= 0:
-        low = True
-
     params = ThermalParams(
         a=a,
         g=g,
@@ -353,9 +352,53 @@ def fit_thermal(
         fitted_at=now,
     )
     rmse = _rollout_rmse(params, series, DEFAULT_HORIZON_STEPS, DEFAULT_QUALITY_DAYS)
-    if rmse is None or rmse > temp_delta(unit, RMSE_LIMIT_F):
-        low = True
-    return replace(params, rmse=rmse, low_confidence=low)
+    params = replace(params, rmse=rmse, rmse_simple=rmse)
+    stored = _fit_stored_heat(params, series, pairs, x, y, cooled, heated)
+    if stored is not None:
+        params = stored
+    low = (
+        params.low_confidence
+        or params.c_cool >= 0
+        or params.c_heat <= 0
+        or params.rmse is None
+        or params.rmse > temp_delta(unit, RMSE_LIMIT_F)
+    )
+    return replace(params, low_confidence=low)
+
+
+def _fit_stored_heat(
+    simple: ThermalParams,
+    series: _Series,
+    pairs: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+    cooled: bool,
+    heated: bool,
+) -> ThermalParams | None:
+    """`simple` refitted with the stored-heat term, if that is at least as good.
+
+    None (keep `simple`) unless the term's coefficient is positive, the two
+    pulls together stay below 1 per step, and the error is not higher.
+    """
+    if simple.rmse is None:
+        return None
+    extra = series.mass[pairs] - series.t_in[pairs]
+    wide = np.column_stack([x, extra])
+    fit = _lstsq(wide, y)
+    if fit is None:
+        return None
+    coefs, rank = fit
+    a, g, b = coefs[0], coefs[1], coefs[-1]
+    if rank < wide.shape[1] or not b > 0 or not a + b < 1:
+        return None
+    energy = dict(zip((["cool"] if cooled else []) + (["heat"] if heated else []), coefs[2:-1]))
+    c_cool = energy["cool"] if cooled else (-abs(energy["heat"]) if heated else simple.c_cool)
+    c_heat = energy["heat"] if heated else (abs(energy["cool"]) if cooled else simple.c_heat)
+    params = replace(simple, a=a, g=g, b=b, c_cool=c_cool, c_heat=c_heat)
+    rmse = _rollout_rmse(params, series, DEFAULT_HORIZON_STEPS, DEFAULT_QUALITY_DAYS)
+    if rmse is None or rmse > simple.rmse:
+        return None
+    return replace(params, rmse=rmse)
 
 
 def rollout_rmse(
@@ -389,12 +432,15 @@ def _rollout_rmse(p: ThermalParams, series: _Series, horizon: int, days: int) ->
     if starts.size == 0:
         return None
     x = series.t_in[starts]
+    # The stored heat starts from measurements and then follows the forecast.
+    mass = series.mass[starts]
     with np.errstate(over="ignore", invalid="ignore"):
         for j in range(horizon):
             k = starts + j
             x = predict_step(
-                p, x, series.t_out_c[k], series.e_cool_c[k], series.e_heat_c[k]
+                p, x, series.t_out_c[k], series.e_cool_c[k], series.e_heat_c[k], mass
             )
+            mass = next_mass(mass, x)
         err = x - series.t_in[starts + horizon]
     return _rmse(err)
 
