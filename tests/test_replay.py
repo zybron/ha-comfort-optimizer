@@ -263,6 +263,7 @@ def test_replay_synthetic(house: dict[str, Path]) -> None:
     assert report.simulated_days == pytest.approx(4.0)
 
     assert report.minutes_outside == 0
+    assert report.minutes_outside_simple_plan is None
     assert report.simulated_cost <= report.actual_cost
     assert report.actual_kwh > 0
     assert report.held_out_rmse is not None and 0 < report.held_out_rmse < 0.5
@@ -749,10 +750,18 @@ def test_examples_use_a_neutral_time_zone(tmp_path: Path) -> None:
 
 
 def test_cross_check_reports_both_plans(house: dict[str, Path]) -> None:
-    args = (house["history"], house["roles"], house["prices"], house["weather"], "F")
-    plain = replay.run_replay(*args, tz=LOCAL)
-    assert plain.minutes_outside_simple_plan is None
-    checked = replay.run_replay(*args, tz=LOCAL, cross_check=True)
-    assert checked.minutes_outside == plain.minutes_outside
-    assert checked.minutes_outside_simple_plan >= 0
-    assert "planned without stored heat" in replay.format_report(checked)
+    # The last 6 days only: every held-out step is planned twice.
+    report = replay.run_replay(
+        house["history"],
+        house["roles"],
+        house["prices"],
+        house["weather"],
+        "F",
+        days=6,
+        tz=LOCAL,
+        cross_check=True,
+    )
+    assert report.steps_simulated > 0
+    assert report.minutes_outside == 0
+    assert report.minutes_outside_simple_plan >= 0
+    assert "planned without stored heat" in replay.format_report(report)
