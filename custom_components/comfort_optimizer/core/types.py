@@ -122,6 +122,8 @@ class ThermalParams:
     n_samples: int
     low_confidence: bool
     fitted_at: datetime
+    b: float = 0.0  # pull toward the stored heat; 0 means unused
+    rmse_simple: float | None = None  # rmse of the model without it
 
 
 @dataclass(frozen=True, slots=True)

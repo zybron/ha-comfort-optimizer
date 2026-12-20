@@ -14,8 +14,10 @@ from custom_components.comfort_optimizer.core.comfort import temp_delta
 from custom_components.comfort_optimizer.core.model import (
     fit_thermal,
     margin_for,
+    next_mass,
     predict_step,
     rollout_rmse,
+    stored_heat,
 )
 from custom_components.comfort_optimizer.core.types import Sample, ThermalParams
 from custom_components.comfort_optimizer.core.validation import UNIT_C, UNIT_F
@@ -561,3 +563,44 @@ def test_margin_rejects_bad_unit():
 def test_thermal_params_is_frozen():
     with pytest.raises(dataclasses.FrozenInstanceError):
         params().a = 1.0  # type: ignore[misc]
+
+
+# --- stored heat --------------------------------------------------------------
+
+
+def _flat(*temps: tuple[int, float]) -> list[Sample]:
+    """Samples at (step index, indoor temperature); the rest is constant."""
+    return [_sample(k, t_in, 70.0, 0.0, 0.0) for k, t_in in temps]
+
+
+def test_stored_heat_of_a_constant_temperature_is_that_temperature():
+    samples = _flat(*((k, 70.0) for k in range(10)))
+    assert stored_heat(samples) == pytest.approx(70.0)
+
+
+def test_stored_heat_follows_one_step_slowly():
+    assert stored_heat(_flat((0, 70.0), (1, 80.0))) == pytest.approx(70 + 10 / 48)
+
+
+def test_stored_heat_catches_up_across_a_long_gap():
+    assert stored_heat(_flat((0, 70.0), (5 * DAY, 80.0))) > 79.9
+
+
+def test_stored_heat_without_samples_and_with_one():
+    assert stored_heat([]) is None
+    assert stored_heat(_flat((0, 71.5))) == pytest.approx(71.5)
+
+
+def test_next_mass_moves_a_48th_of_the_way():
+    assert next_mass(70.0, 80.0) == pytest.approx(70 + 10 / 48)
+
+
+def test_predict_step_adds_the_stored_heat_term_only_when_given_a_mass():
+    p = ThermalParams(
+        a=0.02, g=0.0, c_cool=-1.0, c_heat=1.0, max_cool_kwh=1.0,
+        max_heat_kwh=1.0, rmse=None, n_samples=0, low_confidence=True,
+        fitted_at=NOW, b=0.1,
+    )
+    without = predict_step(p, 70.0, 70.0, 0.0, 0.0)
+    assert without == pytest.approx(70.0)
+    assert predict_step(p, 70.0, 70.0, 0.0, 0.0, mass=80.0) == pytest.approx(71.0)

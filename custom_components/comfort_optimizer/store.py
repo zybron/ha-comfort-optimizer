@@ -61,6 +61,7 @@ _SAMPLE_FIELDS = (
     "occupied",
 )
 _THERMAL_FIELDS = frozenset(f.name for f in fields(ThermalParams))
+_STORED_HEAT_FIELDS = frozenset({"b", "rmse_simple"})
 _HUMIDITY_FIELDS = frozenset(f.name for f in fields(HumidityParams))
 
 type ZoneData = tuple[list[Sample], ThermalParams | None, HumidityParams | None, dict[str, Any]]
@@ -322,6 +323,9 @@ def _decode_sample(row: Any) -> Sample:
 
 
 def _decode_thermal(data: Any) -> ThermalParams:
+    # Records written before the stored-heat model have neither of its fields.
+    if isinstance(data, dict) and set(data) == _THERMAL_FIELDS - _STORED_HEAT_FIELDS:
+        data = {**data, "b": 0.0, "rmse_simple": None}
     _check_fields(data, _THERMAL_FIELDS, "thermal")
     return ThermalParams(
         a=_number(data["a"]),
@@ -334,6 +338,8 @@ def _decode_thermal(data: Any) -> ThermalParams:
         n_samples=_count(data["n_samples"]),
         low_confidence=_flag(data["low_confidence"]),
         fitted_at=_utc_time(data["fitted_at"]),
+        b=_number(data["b"]),
+        rmse_simple=_optional_number(data["rmse_simple"]),
     )
 
 
@@ -418,6 +424,8 @@ def _encode_thermal(p: ThermalParams) -> dict[str, Any]:
         "n_samples": int(p.n_samples),
         "low_confidence": bool(p.low_confidence),
         "fitted_at": p.fitted_at.astimezone(UTC).isoformat(),
+        "b": float(p.b),
+        "rmse_simple": None if p.rmse_simple is None else float(p.rmse_simple),
     }
 
 

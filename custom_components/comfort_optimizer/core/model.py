@@ -57,6 +57,8 @@ from .validation import (
 )
 
 STEP = timedelta(minutes=15)
+# How slowly the stored heat (walls, floor, furniture) follows the room.
+MASS_TAU = timedelta(hours=12)
 # Fewer usable pairs than this (2 days) and there is no model.
 MIN_PAIRS = 192
 # Fewer usable pairs than this (7 days) and the model is low-confidence.
@@ -198,17 +200,55 @@ def _series(samples: Sequence[Sample]) -> _Series:
     )
 
 
+def next_mass(mass: float, t_in: float) -> float:
+    """Stored-heat temperature one step later, given that step's indoor one."""
+    return mass + (STEP / MASS_TAU) * (t_in - mass)
+
+
+def _masses(t_us: np.ndarray, t_in: np.ndarray) -> np.ndarray:
+    """Stored-heat temperature at every sample (sorted by time).
+
+    It starts at the first reading and follows the measured indoor
+    temperature: by `next_mass` one step apart, and by 1 - exp(-d / tau)
+    across a longer gap d.
+    """
+    out = t_in.copy()
+    tau_us = MASS_TAU // _US
+    for i in range(1, out.size):
+        gap = int(t_us[i] - t_us[i - 1])
+        weight = STEP / MASS_TAU if gap == _STEP_US else -math.expm1(-gap / tau_us)
+        out[i] = out[i - 1] + weight * (t_in[i] - out[i - 1])
+    return out
+
+
+def stored_heat(samples: Sequence[Sample]) -> float | None:
+    """Stored-heat temperature after the latest usable sample; None if none."""
+    times, values = _usable(samples, _FIELDS)
+    if times.size == 0:
+        return None
+    return float(_masses(times, values[0])[-1])
+
+
 def predict_step(
-    p: ThermalParams, t_in: float, t_out: float, e_cool: float, e_heat: float
+    p: ThermalParams,
+    t_in: float,
+    t_out: float,
+    e_cool: float,
+    e_heat: float,
+    mass: float | None = None,
 ) -> float:
     """Average indoor temperature of the next step.
 
     `t_in` is this step's average indoor temperature; `t_out`, `e_cool` and
     `e_heat` are the drivers between this step and the next (see the module
     docstring). A planner passes the step's own planned energy and outdoor
-    temperature. Works elementwise on numpy arrays too.
+    temperature. With `mass` (the stored-heat temperature) the house is also
+    pulled toward it by `p.b`. Works elementwise on numpy arrays too.
     """
-    return t_in + p.a * (t_out - t_in) + p.g + p.c_cool * e_cool + p.c_heat * e_heat
+    t_next = t_in + p.a * (t_out - t_in) + p.g + p.c_cool * e_cool + p.c_heat * e_heat
+    if mass is None:
+        return t_next
+    return t_next + p.b * (mass - t_in)
 
 
 def _p95(energy: np.ndarray) -> float:

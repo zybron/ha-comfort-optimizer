@@ -1467,3 +1467,17 @@ async def test_seed_registry_unit_honours_the_display_unit_override(
     samples = await seed(hass, freezer, home_cfg(), zone_cfg(temp_sensors=[entry.entity_id]))
 
     assert [s.t_in for s in samples] == pytest.approx([expected] * 4)
+
+
+def test_thermal_record_without_stored_heat_fields_still_loads() -> None:
+    old = store_module._encode_thermal(THERMAL)
+    del old["b"], old["rmse_simple"]
+    params = store_module._decode_thermal(old)
+    assert params.b == 0.0
+    assert params.rmse_simple is None
+
+
+def test_thermal_record_with_an_unknown_field_is_rejected() -> None:
+    data = {**store_module._encode_thermal(THERMAL), "extra": 1}
+    with pytest.raises(ValueError):
+        store_module._decode_thermal(data)
