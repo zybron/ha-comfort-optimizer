@@ -85,7 +85,7 @@ from .core.humidity import (
     hvac_dehumidify_adjust,
     predict_rh,
 )
-from .core.model import fit_thermal
+from .core.model import fit_thermal, next_mass, stored_heat
 from .core.occupancy import OccupancyTracker, setback_limits
 from .core.planner import plan_zone, safe_band
 from .core.types import (
@@ -328,6 +328,7 @@ class ZoneRuntime:
         # real ones at local midnight (and set from them on first use after a
         # restart); memory only.
         self.baseline_t: float | None = None
+        self.baseline_m: float | None = None
         self.baseline_rh: float | None = None
         self._baseline_day: date | None = None
         # The last PLAN_HISTORY plans, oldest first (memory only): t (UTC
@@ -1066,6 +1067,8 @@ class ZoneRuntime:
         cell = (local.weekday() >= 5, local.hour)
         if self.baseline_t is None or self._baseline_day != local.date():
             self.baseline_t, self.baseline_rh = sample.t_in, sample.rh_in
+            mass = stored_heat([s for s in self.samples if s.t <= sample.t])
+            self.baseline_m = sample.t_in if mass is None else mass
             self._baseline_day = local.date()
         e_cool, e_heat, t_next = baseline_step(
             self.params,
@@ -1073,6 +1076,7 @@ class ZoneRuntime:
             sample.t_out,
             self.baseline.cool[cell],
             self.baseline.heat[cell],
+            self.baseline_m,
         )
         e_dehum = 0.0
         dehum_ran = False
@@ -1099,6 +1103,7 @@ class ZoneRuntime:
                     _LOGGER.debug("Zone %s: baseline RH step failed: %s", self.name, err)
                     e_dehum, rh_next = 0.0, self.baseline_rh
         self.baseline_t, self.baseline_rh = t_next, rh_next
+        self.baseline_m = next_mass(self.baseline_m, t_next)
         if local.date() == dt_util.now().date():
             actual = sample.e_cool + sample.e_heat + (sample.e_dehum if dehum_ran else 0.0)
             self._monitor.add_baseline_cost(
@@ -1149,6 +1154,7 @@ class ZoneRuntime:
             home.t_out_now,
             recovery,
             self.unit,
+            stored_heat(self.samples),
         )
 
     async def _async_plan(self, home: HomeInputs, climate: State | None) -> Plan:
@@ -1178,6 +1184,7 @@ class ZoneRuntime:
             supports_range=self._caps.supports_range,
             min_gap=self._caps.min_gap,
             prev_mode=prev_mode if prev_mode in ("cool", "heat", "heat_cool") else None,
+            mass=stored_heat(self.samples),
         )
         return await self._hass.async_add_executor_job(plan_zone, inp)
 

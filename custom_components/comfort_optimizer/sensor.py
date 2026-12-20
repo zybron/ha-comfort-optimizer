@@ -322,3 +322,13 @@ class ModelErrorSensor(ComfortEntity, SensorEntity):
         if zone is None or zone.params is None:
             return None
         return zone.params.rmse
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        zone = self.zone
+        if zone is None or zone.params is None:
+            return None
+        return {
+            "stored_heat_used": zone.params.b > 0,
+            "simple_model_error": zone.params.rmse_simple,
+        }

@@ -859,3 +859,15 @@ def test_setback_accepts_numpy_and_int_t_out():
         assert got == expected
         assert type(got.max_temp) is float
         assert type(got.min_temp) is float
+
+
+def test_setback_drifts_include_the_pull_of_the_stored_heat():
+    p = dataclasses.replace(_params(max_cool_kwh=1.0), b=0.1)
+    plain = setback_limits(NORMAL_F, UNOCC_F, p, 90.0, RECOVERY, UNIT_F)
+    warm = setback_limits(NORMAL_F, UNOCC_F, p, 90.0, RECOVERY, UNIT_F, mass=NORMAL_F.max_temp + 5)
+    steps = RECOVERY / timedelta(minutes=15)
+    assert plain.max_temp < UNOCC_F.max_temp
+    assert plain.max_temp - warm.max_temp == pytest.approx(
+        steps * 0.5
+    )
+    assert warm.min_temp <= plain.min_temp

@@ -171,6 +171,7 @@ def setback_limits(
     t_out: float,
     recovery: timedelta,
     unit: str,
+    mass: float | None = None,
 ) -> ComfortLimits:
     """The comfort limits for an unoccupied zone right now.
 
@@ -189,6 +190,9 @@ def setback_limits(
     drift, which mirrors it:
 
         steps * (c_heat*max_heat_kwh - max(0, a*(min - t_out) - g))
+
+    With `mass` (the stored heat) and a model that uses it, the gains at each
+    limit also include `b * (mass - limit)`.
 
     Each drift is floored at 0. When there is no model (`p` None), it is
     low-confidence, or any of its `a`, `g`, `c_cool`, `c_heat`,
@@ -214,7 +218,7 @@ def setback_limits(
     drifts = None
     if p is not None and not p.low_confidence:
         steps = recovery / STEP
-        drifts = _recovery_drifts(p, outdoor, normal_min, normal_max, steps)
+        drifts = _recovery_drifts(p, outdoor, normal_min, normal_max, steps, mass)
     if drifts is None:
         shallow = temp_delta(unit, LOW_CONFIDENCE_SETBACK_F)
         drifts = (shallow, shallow)
@@ -231,6 +235,7 @@ def _recovery_drifts(
     normal_min: float,
     normal_max: float,
     steps: float,
+    mass: float | None,
 ) -> tuple[float, float] | None:
     """(cooling, heating) drift, each floored at 0; None if not finite."""
     values = [finite_float(getattr(p, name)) for name in _DRIFT_FIELDS]
@@ -238,8 +243,11 @@ def _recovery_drifts(
         return None
     a, g, c_cool, c_heat, max_cool, max_heat = values
     # What pushes the zone up at its max, and down at its min, per step.
-    push_up = max(0.0, a * (t_out - normal_max) + g)
-    push_down = max(0.0, a * (normal_min - t_out) - g)
+    b, stored = finite_float(p.b), finite_float(mass)
+    if b is None or b <= 0 or stored is None:
+        b, stored = 0.0, 0.0
+    push_up = max(0.0, a * (t_out - normal_max) + g + b * (stored - normal_max))
+    push_down = max(0.0, a * (normal_min - t_out) - g + b * (normal_min - stored))
     cool = steps * (abs(c_cool) * max_cool - push_up)
     heat = steps * (c_heat * max_heat - push_down)
     if not (math.isfinite(cool) and math.isfinite(heat)):

@@ -299,7 +299,12 @@ def derive_schedule(
 
 
 def baseline_step(
-    p: ThermalParams, t_in: float, t_out: float, cool_sp: float, heat_sp: float
+    p: ThermalParams,
+    t_in: float,
+    t_out: float,
+    cool_sp: float,
+    heat_sp: float,
+    mass: float | None = None,
 ) -> tuple[float, float, float]:
     """One step of the plain thermostat: `(e_cool, e_heat, t_next)`.
 
@@ -310,7 +315,8 @@ def baseline_step(
     has the wrong sign. If `t_in`, `t_out`, a setpoint or the free-running
     temperature is not finite, nothing runs and `t_next` is `t_in` exactly as
     given. Cooling is checked before heating (they only both apply to an
-    inverted band, where cooling wins).
+    inverted band, where cooling wins). `mass` is the thermostat's own stored
+    heat (see `model.predict_step`), or None.
     """
     if not all(_finite(v) is not None for v in (t_in, t_out, cool_sp, heat_sp)):
         return 0.0, 0.0, t_in
@@ -318,7 +324,7 @@ def baseline_step(
     c_heat, max_heat = _finite(p.c_heat), _finite(p.max_heat_kwh)
     # An unusable coefficient is 0 in the model, so it can never poison a sum.
     p = replace(p, c_cool=c_cool or 0.0, c_heat=c_heat or 0.0)
-    t_free = predict_step(p, t_in, t_out, 0.0, 0.0)
+    t_free = predict_step(p, t_in, t_out, 0.0, 0.0, mass)
     if not math.isfinite(t_free):
         return 0.0, 0.0, t_in
     e_cool = e_heat = 0.0
@@ -327,7 +333,7 @@ def baseline_step(
             e_cool = max(0.0, min(max_cool, (cool_sp - t_free) / c_cool))
     elif t_free < heat_sp and c_heat and max_heat:
         e_heat = max(0.0, min(max_heat, (heat_sp - t_free) / c_heat))
-    return e_cool, e_heat, predict_step(p, t_in, t_out, e_cool, e_heat)
+    return e_cool, e_heat, predict_step(p, t_in, t_out, e_cool, e_heat, mass)
 
 
 # --- Dehumidifier baseline --------------------------------------------------

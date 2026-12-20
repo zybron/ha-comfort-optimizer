@@ -1146,3 +1146,14 @@ async def test_diagnostics_hold_the_last_8_plans_in_memory_only(
     await hass.async_block_till_done()
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert len(diag["zones"][zone.zone_id]["plan_history"]) == 1  # the reload's first cycle
+
+
+async def test_model_error_sensor_says_whether_stored_heat_is_used(
+    hass: HomeAssistant, world: World, hass_storage: dict
+) -> None:
+    await setup_home(
+        hass, hass_storage, stored={"params": PARAMS, "model_climate": CLIMATE}
+    )
+    error = state_of(hass, "sensor.whole_house_model_error")
+    assert error.attributes["stored_heat_used"] is False
+    assert error.attributes["simple_model_error"] is None

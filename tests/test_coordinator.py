@@ -3075,3 +3075,22 @@ async def test_startup_completing_during_unload_starts_no_seeding(
     assert seed.await_count == 0
     assert zone.seeding is False
     assert not coordinator._seed_tasks
+
+
+async def test_the_plan_is_given_the_stored_heat(
+    hass: HomeAssistant, world: World, hass_storage: dict
+) -> None:
+    seen: list[Any] = []
+    real = zone_module.plan_zone
+
+    def spy(inp: Any) -> Any:
+        seen.append(inp)
+        return real(inp)
+
+    with patch.object(zone_module, "plan_zone", spy):
+        entry = make_entry(hass, [zone_data()])
+        store_zone(hass_storage, entry, "Main", shadow=False)
+        coordinator = await setup(hass, entry)
+
+    zone = zone_named(coordinator)
+    assert seen[-1].mass == zone_module.stored_heat(zone.samples)

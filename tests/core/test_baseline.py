@@ -607,3 +607,12 @@ def test_baseline_step_inverted_band_cools_first():
     assert e_cool == 1.0  # capped at max_cool_kwh
     assert e_heat == 0.0
     assert t_next == pytest.approx(78.0)
+
+
+def test_baseline_step_with_warm_stored_heat_heats_less():
+    p = _params(b=0.1)
+    _, plain, _ = baseline_step(p, 68.0, 68.0, 80.0, 69.0)
+    _, warm, t_next = baseline_step(p, 68.0, 68.0, 80.0, 69.0, mass=73.0)
+    assert plain == pytest.approx(0.5)
+    assert warm == pytest.approx(0.25)
+    assert t_next == pytest.approx(69.0)
