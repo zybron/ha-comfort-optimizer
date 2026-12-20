@@ -46,7 +46,7 @@ export function home(overrides: Partial<HomeInfo> = {}): HomeInfo {
     return {
         entry_id: 'e1',
         title: 'Home',
-        unit: 'F',
+        unit: '\u00b0F',
         home: { weather: 'weather.outside', price_mode: 'sensor', notify_script: 'script.notify_people' },
         home_device_id: 'd0',
         home_entities: { ...HOME_ENTITIES },
@@ -105,10 +105,10 @@ export function baseStates(): Record<string, EntityState> {
         'number.main_unocc_max': num('82'),
         'time.main_sleep_start': { state: '23:00:00', attributes: {} },
         'time.main_sleep_end': { state: '06:00:00', attributes: {} },
-        'sensor.t1': { state: '75.4', attributes: { unit_of_measurement: 'F' } },
-        'sensor.t2': { state: '76.0', attributes: { unit_of_measurement: 'F' } },
+        'sensor.t1': { state: '75.4', attributes: { unit_of_measurement: '\u00b0F' } },
+        'sensor.t2': { state: '76.0', attributes: { unit_of_measurement: '\u00b0F' } },
         'sensor.h1': { state: '54', attributes: {} },
-        'weather.outside': { state: 'sunny', attributes: { temperature: 55, temperature_unit: 'F' } }
+        'weather.outside': { state: 'sunny', attributes: { temperature: 55, temperature_unit: '\u00b0F' } }
     };
 }
 

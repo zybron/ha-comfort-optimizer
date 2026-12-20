@@ -48,8 +48,9 @@ export function temperatureText(value: number | undefined, decimals = 1): string
 
 /** A temperature in `from` degrees ("C" or "F" or the HA unit text) as `to`. */
 export function convertTemperature(value: number, from: unknown, to: string): number {
-    const f = String(from ?? to).replace(DEG, '').trim().toUpperCase();
-    const t = to.toUpperCase();
+    const letter = (unit: unknown) => String(unit).replace(DEG, '').trim().toUpperCase();
+    const f = letter(from ?? to);
+    const t = letter(to);
     if (f === t || (f !== 'C' && f !== 'F')) {
         return value;
     }
