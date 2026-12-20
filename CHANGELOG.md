@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-20
+
+### Changed
+
+- The thermal model now also tracks the heat stored in the house (walls,
+  floors, furniture), which follows the indoor temperature over about 12
+  hours. Each nightly fit tries the model with and without it and keeps it
+  only when it is at least as accurate. It improves forecasts after the
+  weather turns. The planner, the unoccupied setback and Est. saved use it.
+- `sensor.<zone>_model_error` has two new attributes, `stored_heat_used` and
+  `simple_model_error` (the error without stored heat).
+- Planning takes longer (about 1.6 times) while stored heat is used.
+- Going back to an earlier version makes it discard the saved zone model: it
+  learns again from the kept samples, and the zone returns to Shadow mode.
+
+### Added
+
+- `tools/replay.py --cross-check` also plans the simulated house with the
+  model without stored heat.
+- `tools/model_eval.py` compares both models on a zone's saved samples.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

@@ -5,14 +5,15 @@ thermal behaviour and plans the cheapest heating, cooling and dehumidifying
 schedule that stays within your comfort limits. It also advises when to open
 and close windows.
 
-Status: v0.2.0. Requires Home Assistant 2026.11.0 or newer.
+Status: v0.3.0. Requires Home Assistant 2026.11.0 or newer.
 
 ## What it does
 
 - **Keeps each zone inside its comfort limits.** Every 15 minutes it plans
   the next 36 hours for each zone, in 15-minute steps, from the weather
   forecast, the electricity prices and a thermal model learned from that
-  zone's own history. It then writes the current step's band (low and high
+  zone's own history, including how much heat the house itself holds. It
+  then writes the current step's band (low and high
   setpoints, or one setpoint and a mode) to the zone's thermostat.
 - **Comfort first, cost second.** Leaving the limits is never traded for a
   lower cost. Within them, it pre-cools or pre-heats before expensive hours
@@ -373,7 +374,9 @@ Suggested first run:
    `_target_high`, `sensor.<zone>_reason` and the logbook. The `plan`
    attribute of the status sensor holds the whole 36-hour plan, for a chart.
 3. Check `sensor.<zone>_model_error` (the 4-hour-ahead prediction error over
-   the last 7 days).
+   the last 7 days). Its `stored_heat_used` attribute says whether the
+   model tracks the heat stored in the house, and `simple_model_error` what
+   the error would be without it.
 4. When the plan looks sensible, turn shadow mode off. The first write then
    happens at once.
 
@@ -625,6 +628,18 @@ history row; for an all-UTC history it exits with status 2 and asks for
 
 Exit status: 0 when the replay ran, 1 when the models could not be fitted or
 no step could be simulated (the report says why), 2 for bad input.
+
+`--cross-check` also plans the same simulated house with the model without
+stored heat, and reports the minutes outside comfort for both.
+
+The replay advances the simulated house with the fitted model, so it cannot
+show how accurate that model is. `tools/model_eval.py` does: on a copy of a
+zone's `.storage/comfort_optimizer.*.samples` file it fits the models on the
+data before each night and scores them on the following day.
+
+```
+py -3.14 tools/model_eval.py SAMPLES_FILE --from 2026-12-05
+```
 
 ## Development
 
