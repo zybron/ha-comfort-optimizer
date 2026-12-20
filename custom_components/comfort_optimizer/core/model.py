@@ -261,13 +261,18 @@ def _p95(energy: np.ndarray) -> float:
 
 
 def fit_thermal(
-    samples: Sequence[Sample], now: datetime, *, unit: str = UNIT_F
+    samples: Sequence[Sample],
+    now: datetime,
+    *,
+    unit: str = UNIT_F,
+    use_stored_heat: bool = True,
 ) -> ThermalParams | None:
     """Fit the thermal model to `samples`; None if there is too little data.
 
     Regresses each pair's change in average indoor temperature on the pair's
     interval-centred drivers (see the module docstring). `fitted_at` is `now`,
-    which must be time-zone aware. `unit` is the home's temperature unit, used
+    which must be time-zone aware. With `use_stored_heat` False the stored
+    heat is not tried (`b` stays 0). `unit` is the home's temperature unit, used
     for the RMSE limit. `rmse` is the rollout error from `rollout_rmse` with
     its defaults, and `n_samples` the number of pairs the fit used.
 
@@ -353,7 +358,11 @@ def fit_thermal(
     )
     rmse = _rollout_rmse(params, series, DEFAULT_HORIZON_STEPS, DEFAULT_QUALITY_DAYS)
     params = replace(params, rmse=rmse, rmse_simple=rmse)
-    stored = _fit_stored_heat(params, series, pairs, x, y, cooled, heated)
+    stored = (
+        _fit_stored_heat(params, series, pairs, x, y, cooled, heated)
+        if use_stored_heat
+        else None
+    )
     if stored is not None:
         params = stored
     low = (

@@ -670,3 +670,9 @@ def test_rollout_does_not_use_indoor_readings_inside_the_window():
     ] + [samples[-1]]
     p = params(b=0.15)
     assert rollout_rmse(p, changed) == pytest.approx(rollout_rmse(p, samples))
+
+
+def test_fit_can_leave_the_stored_heat_out():
+    p = fit_thermal(heat_samples(0.15), NOW, use_stored_heat=False)
+    assert p.b == 0.0
+    assert p.rmse == p.rmse_simple

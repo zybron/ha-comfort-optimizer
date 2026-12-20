@@ -746,3 +746,13 @@ def test_examples_use_a_neutral_time_zone(tmp_path: Path) -> None:
     assert "Europe/Amsterdam" in replay.__doc__
     assert "Europe/Amsterdam" in help_text
     assert "Europe/Amsterdam" in str(err.value)
+
+
+def test_cross_check_reports_both_plans(house: dict[str, Path]) -> None:
+    args = (house["history"], house["roles"], house["prices"], house["weather"], "F")
+    plain = replay.run_replay(*args, tz=LOCAL)
+    assert plain.minutes_outside_simple_plan is None
+    checked = replay.run_replay(*args, tz=LOCAL, cross_check=True)
+    assert checked.minutes_outside == plain.minutes_outside
+    assert checked.minutes_outside_simple_plan >= 0
+    assert "planned without stored heat" in replay.format_report(checked)

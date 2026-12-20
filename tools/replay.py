@@ -132,7 +132,7 @@ try:
     import core
     from core.comfort import defaults_for_unit, limits_at, resolve_settings, temp_delta
     from core.humidity import fit_humidity
-    from core.model import STEP, fit_thermal, predict_step, rollout_rmse
+    from core.model import STEP, fit_thermal, next_mass, predict_step, rollout_rmse, stored_heat
     from core.planner import MAX_MIN_GAP_F, plan_zone
     from core.samples import POWER_KINDS, ResampleRoles, resample
     from core.types import ComfortLimits, ComfortSettings, PlanInput, Sample, ThermalParams
@@ -209,6 +209,8 @@ class ReplayReport:
     steps_simulated: int = 0
     segments: int = 0
     minutes_outside: int = 0
+    # Cross-check: the same simulated house, planned without stored heat.
+    minutes_outside_simple_plan: int | None = None
     simulated_kwh: float = 0.0
     actual_kwh: float = 0.0
     simulated_cost: float = 0.0
@@ -523,6 +525,7 @@ def _thermal_dict(p: ThermalParams) -> dict[str, Any]:
         "g": p.g,
         "c_cool": p.c_cool,
         "c_heat": p.c_heat,
+        "b": p.b,
         "max_cool_kwh": p.max_cool_kwh,
         "max_heat_kwh": p.max_heat_kwh,
         "fit_rmse": p.rmse,
@@ -552,13 +555,15 @@ def run_replay(
     settings: Source | Mapping[str, Any] | None = None,
     single_setpoint: bool = False,
     min_gap: float | None = None,
+    cross_check: bool = False,
 ) -> ReplayReport:
     """Replay the history (see the module docstring) and return the report.
 
     `history`, `prices`, `weather` and `dew` are CSV paths; `roles` and
     `settings` are JSON paths or already-parsed objects. The thermostat has a
     heat/cool range with a `min_gap` (in `unit`; default 2 F, converted)
-    unless `single_setpoint`. Raises ValueError for invalid input, including
+    unless `single_setpoint`. With `cross_check` the same house is also
+    planned with the model fitted without stored heat. Raises ValueError for invalid input, including
     no `tz` for a history in UTC times (see `_zone`), and OSError for a file
     that cannot be read; a fit that fails for lack of data is reported
     (`fit_ok` False), not raised.
@@ -672,7 +677,16 @@ def run_replay(
         span_days = max(1, math.ceil(report.held_out_days) + 1)
         report.held_out_rmse = rollout_rmse(params, held, days=span_days)
 
-    _simulate(report, params, comfort, cu, zone, start, fit_steps, n, by_step, t_out, prices_at)
+    common = (comfort, cu, zone, start, fit_steps, n, by_step, t_out, prices_at)
+    _simulate(report, params, params, *common)
+    if cross_check:
+        simple = fit_thermal(fit_samples, split, unit=cu, use_stored_heat=False)
+        assert simple is not None  # the same samples already fitted
+        other = ReplayReport(
+            unit=letter, supports_range=report.supports_range, min_gap=report.min_gap
+        )
+        _simulate(other, params, simple, *common)
+        report.minutes_outside_simple_plan = other.minutes_outside
     for name in ("weather", "prices"):
         if report.skipped_steps.get(name):
             report.notes.append(
@@ -692,6 +706,7 @@ def run_replay(
 def _simulate(
     report: ReplayReport,
     params: ThermalParams,
+    plan_params: ThermalParams,
     comfort: ComfortSettings,
     unit: str,
     zone: tzinfo,
@@ -702,11 +717,15 @@ def _simulate(
     t_out: list[float | None],
     prices_at: list[float | None],
 ) -> None:
-    """Plan and advance every held-out step [first, n); fill in the report."""
+    """Plan and advance every held-out step [first, n); fill in the report.
+
+    `params` is the simulated house; `plan_params` is what the planner knows.
+    """
     reasons: Counter[str] = Counter()
     skipped: Counter[str] = Counter()
     t_sim: float | None = None
     prev_mode: str | None = None
+    mass = 0.0
     for i in range(first, n):
         window = range(i, i + HORIZON_STEPS)
         if any(t_out[j] is None for j in window):
@@ -726,6 +745,8 @@ def _simulate(
         if t_sim is None:
             # A new segment starts from the real indoor temperature.
             t_sim = by_step[i].t_in
+            heat = stored_heat([s for j, s in sorted(by_step.items()) if j <= i])
+            mass = t_sim if heat is None else heat
             report.segments += 1
             if not _inside(t_sim, limits[0]):
                 report.notes.append(
@@ -738,7 +759,8 @@ def _simulate(
             PlanInput(
                 start=times[0],
                 t_in=t_sim,
-                params=params,
+                params=plan_params,
+                mass=mass,
                 t_out=[float(t_out[j]) for j in window],  # type: ignore[arg-type]
                 prices=[float(prices_at[j]) for j in window],  # type: ignore[arg-type]
                 limits=limits,
@@ -762,7 +784,8 @@ def _simulate(
         reasons[_fold(plan.reason)] += 1
         report.steps_simulated += 1
         outdoor = float(t_out[i])  # type: ignore[arg-type]
-        t_sim = predict_step(params, t_sim, outdoor, step.e_cool, step.e_heat)
+        t_sim = predict_step(params, t_sim, outdoor, step.e_cool, step.e_heat, mass)
+        mass = next_mass(mass, t_sim)
     total = report.steps_simulated
     report.simulated_days = total / STEPS_PER_DAY
     report.reasons = {r: c / total for r, c in reasons.most_common()} if total else {}
@@ -796,7 +819,7 @@ def format_report(r: ReplayReport) -> str:
         p = r.thermal or {}
         lines += [
             f"Thermal model: a={p['a']:.4f} g={p['g']:.4f} c_cool={p['c_cool']:.3f} "
-            f"c_heat={p['c_heat']:.3f} max_cool_kwh={p['max_cool_kwh']:.3f} "
+            f"c_heat={p['c_heat']:.3f} b={p['b']:.4f} max_cool_kwh={p['max_cool_kwh']:.3f} "
             f"max_heat_kwh={p['max_heat_kwh']:.3f} fit_rmse={_num(p['fit_rmse'], 3)} "
             f"low_confidence={'yes' if r.low_confidence else 'no'}",
             f"Humidity model: {'fitted' if r.humidity_fitted else 'not fitted'}"
@@ -805,6 +828,14 @@ def format_report(r: ReplayReport) -> str:
             f"Simulated: {r.steps_simulated} steps ({r.simulated_days:.2f} days) "
             f"in {r.segments} segment(s)",
             f"Minutes outside comfort: {r.minutes_outside}",
+            *(
+                []
+                if r.minutes_outside_simple_plan is None
+                else [
+                    "Minutes outside comfort, planned without stored heat: "
+                    f"{r.minutes_outside_simple_plan}"
+                ]
+            ),
             f"Simulated cost: {r.simulated_cost:.2f} ({r.simulated_kwh:.1f} kWh)",
             f"Actual cost: {r.actual_cost:.2f} ({r.actual_kwh:.1f} kWh)",
         ]
@@ -887,6 +918,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="the range thermostat's minimum heat/cool gap in --unit (default 2 F / 1.1 C)",
     )
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    parser.add_argument(
+        "--cross-check",
+        action="store_true",
+        help="also plan the same house with the model without stored heat",
+    )
     return parser
 
 
@@ -901,6 +937,7 @@ def main(argv: list[str] | None = None) -> int:
             args.unit,
             days=args.days,
             dew=args.dew,
+            cross_check=args.cross_check,
             tz=args.tz,
             settings=args.settings,
             single_setpoint=args.single_setpoint,
